@@ -273,11 +273,12 @@ pub fn write(
     let partial = target.with_extension("part.mp4");
     let options = DecodeOptions::default()
         .scaled_to(width, height)
-        .in_software()
+        // confastcat, 2026-12-14. Two codec threads also on CPU fallback.
         .threaded(2)
         .in_range(range)
         .deep(hdr);
-    let mut decoder = Decoder::open(source, &options).map_err(|error| error.to_string())?;
+    let mut decoder =
+        Decoder::open_proxy(source, &options).map_err(|error| error.to_string())?;
     let encoding = EncodeOptions {
         codec: if hdr {
             VideoCodec::Hevc

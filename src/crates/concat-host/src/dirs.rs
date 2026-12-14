@@ -23,7 +23,12 @@ use std::path::{Path, PathBuf};
 /// The app identifier, which is also the folder name everywhere. Every
 /// release so far has used it; a phone treats a new one as another app,
 /// so it changes only with a domain of the project's own behind it.
-pub const IDENTIFIER: &str = "app.concat.editor";
+// confastcat, 2026-12-14. Do not migrate settings from the upstream app.
+pub const IDENTIFIER: &str = if cfg!(windows) {
+    "app.confastcat.editor"
+} else {
+    "app.concat.editor"
+};
 
 /// The identifier builds of `main` used between 2026-10-26 and
 /// 2026-11-04, never released. Those builds moved the folder to it and
@@ -62,8 +67,7 @@ impl AppDirs {
             let data = std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .map_or_else(|| config.clone(), |base| base.join(IDENTIFIER));
-            adopt(&config);
-            adopt(&data);
+            // The upstream legacy folder belongs to a different application.
             move_data(&config, &data);
             Ok(AppDirs { config, data })
         } else {

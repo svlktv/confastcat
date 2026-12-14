@@ -461,6 +461,26 @@ fn fits(room: CardRoom, charged: u64, bytes: u64) -> bool {
         && room.usage.saturating_add(bytes) <= share(CARD_CEILING)
 }
 
+// confastcat, 2026-12-14. Reserve another eighth for playback when admitting
+// a background job. Check these limits in the same atomic update as fits().
+fn proxy_fits(room: CardRoom, charged: u64, bytes: u64) -> bool {
+    fits(room, charged, bytes)
+        && charged.saturating_add(bytes) <= room.budget / 4
+        && room.usage.saturating_add(bytes) <= room.budget / 4 * 3
+}
+
+#[test]
+fn confastcat_proxy_reserves_a_reader_for_playback() {
+    let room = CardRoom { budget: 4800, usage: 400 };
+    assert!(proxy_fits(room, 525, 525));
+    assert!(!proxy_fits(room, 1050, 525));
+    assert!(fits(room, 1050, 525));
+    let busy = CardRoom { usage: 3400, ..room };
+    assert!(!proxy_fits(busy, 0, 525));
+    assert!(fits(busy, 0, 525));
+    assert!(!proxy_fits(room, u64::MAX, 525));
+}
+
 /// The card's memory a hwaccel decoder holds, given back when it drops.
 pub(crate) struct Charge {
     bytes: u64,
@@ -484,7 +504,7 @@ impl std::fmt::Debug for Charge {
 /// that reader decodes on the CPU instead, which is slower but never takes
 /// the picture down with it. Said once a process. A decoder that holds
 /// nothing up front, or a card whose room cannot be read, is let through.
-pub(crate) fn charge(bytes: u64) -> Option<Charge> {
+pub(crate) fn charge(bytes: u64, proxy: bool) -> Option<Charge> {
     if bytes == 0 {
         return Some(Charge { bytes: 0 });
     }
@@ -493,16 +513,28 @@ pub(crate) fn charge(bytes: u64) -> Option<Charge> {
         .ok()
         .and_then(|reader| reader.as_ref().and_then(|read| read()));
     let Some(room) = room else {
+        if proxy {
+            return None;
+        }
         CHARGED.fetch_add(bytes, Ordering::AcqRel);
         return Some(Charge { bytes });
     };
     let admitted = CHARGED
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |charged| {
-            fits(room, charged, bytes).then_some(charged + bytes)
+            let allowed = if proxy {
+                proxy_fits(room, charged, bytes)
+            } else {
+                fits(room, charged, bytes)
+            };
+            allowed.then(|| charged + bytes)
         })
         .ok();
     match admitted {
         Some(_) => Some(Charge { bytes }),
+        None if proxy => {
+            log::debug!("hardware: proxy left GPU headroom for preview");
+            None
+        }
         None => {
             static ONCE: Once = Once::new();
             ONCE.call_once(|| {

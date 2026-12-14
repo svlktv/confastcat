@@ -726,6 +726,11 @@ impl SettingsPane {
     /// Asks GitHub for the releases on a worker; the answer comes back as
     /// [`SettingsMsg::UpdatesFetched`].
     fn check_updates(&mut self) {
+        // confastcat, 2026-12-14. Do not offer the upstream installer.
+        if cfg!(windows) {
+            self.update_status = "https://github.com/svlktv/confastcat/releases".to_owned();
+            return;
+        }
         if self.checking {
             return;
         }

@@ -429,6 +429,7 @@ impl Reader {
         still: bool,
         index: i64,
         keyframes: bool,
+        preview: bool,
     ) -> Result<Self> {
         // Unpaced, so every source frame comes out with its own timestamp
         // and the index is read from that; a seek lands on the keyframe at
@@ -461,7 +462,11 @@ impl Reader {
         if let Some(pre) = pre {
             options = options.prefiltered(pre);
         }
-        let decoder = Decoder::open(path, &options)?;
+        let decoder = if preview && !still {
+            Decoder::open_preview(path, &options)?
+        } else {
+            Decoder::open(path, &options)?
+        };
         Ok(Self {
             decoder,
             next_index: i64::MIN,
@@ -692,6 +697,8 @@ struct Counters {
 /// behind each other. Two callers wanting the *same* reader take turns,
 /// which is what a single decoder demands anyway.
 pub struct ReaderPool {
+    // confastcat, 2026-12-14. Only the screen scheduler opts in.
+    preview: bool,
     /// Source frames: the file at a level, untreated.
     sources: Mutex<FrameCache<SourceKey>>,
     /// Source frames after their crop, fit and chain, at the output size.
@@ -808,6 +815,7 @@ impl ReaderPool {
     pub fn new(cache_bytes: usize, max_readers: usize) -> Self {
         let treated = cache_bytes / 4;
         Self {
+            preview: false,
             sources: Mutex::new(FrameCache::new(cache_bytes - treated)),
             treated: Mutex::new(FrameCache::new(treated)),
             readers: Mutex::new(Readers {
@@ -848,6 +856,12 @@ impl ReaderPool {
     /// not asked for in a while are closed by [`ReaderPool::close_idle`].
     pub fn sized_for(total_memory: Option<u64>) -> Self {
         Self::new(Self::frame_budget(total_memory), 8)
+    }
+
+    /// Use the Windows interactive decode policy for this screen pool.
+    pub fn for_preview(mut self) -> Self {
+        self.preview = true;
+        self
     }
 
     /// How many frames have been asked of the pool so far: unchanged
@@ -1751,6 +1765,7 @@ impl ReaderPool {
             facts.still,
             target,
             keyframes,
+            self.preview,
         )?;
         if let Ok(mut ways) = self.ways.lock() {
             let decoder = &reader.decoder;

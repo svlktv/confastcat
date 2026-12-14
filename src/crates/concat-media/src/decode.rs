@@ -39,6 +39,79 @@ use crate::feed;
 use crate::ffi;
 use crate::hardware::{self, Device, HwDevice, HwPolicy, Seat};
 
+// Windows preview and proxy policy for the confastcat fork, 2026-12-14.
+// Keep the original API and the export decoder on their usual policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    Standard,
+    Preview,
+    Proxy,
+}
+
+fn hybrid_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(windows)
+        && *ENABLED.get_or_init(|| std::env::var("CONFASTCAT_HYBRID").as_deref() != Ok("0"))
+}
+
+fn supported_420(codec: ffmpeg::codec::Id, format: Pixel) -> bool {
+    use ffmpeg::codec::Id;
+    match codec {
+        Id::H264 => matches!(format, Pixel::YUV420P | Pixel::YUVJ420P),
+        Id::HEVC => matches!(format, Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE),
+        _ => false,
+    }
+}
+
+fn choose_device(
+    work: Work,
+    preferred: Option<HwDevice>,
+    normal: Option<HwDevice>,
+    codec: ffmpeg::codec::Id,
+    format: Pixel,
+) -> Option<HwDevice> {
+    if work == Work::Standard {
+        return normal;
+    }
+    if preferred == Some(HwDevice::D3d11va) && supported_420(codec, format) {
+        return preferred;
+    }
+    if work == Work::Proxy {
+        return None;
+    }
+    normal
+}
+
+#[cfg(test)]
+mod confastcat_tests {
+    use super::*;
+    use ffmpeg::codec::Id;
+
+    #[test]
+    fn only_screen_work_opts_into_avc_and_respects_the_switch() {
+        let d3d = Some(HwDevice::D3d11va);
+        for work in [Work::Proxy, Work::Preview] {
+            let avc = |pref| choose_device(work, pref, None, Id::H264, Pixel::YUV420P);
+            assert_eq!(avc(d3d), d3d);
+            assert_eq!(avc(None), None);
+        }
+        assert_eq!(
+            choose_device(Work::Standard, d3d, None, Id::H264, Pixel::YUV420P),
+            None
+        );
+    }
+
+    #[test]
+    fn proxy_accepts_main10_and_skips_unsupported_formats() {
+        let d3d = Some(HwDevice::D3d11va);
+        let proxy = |codec, fmt| choose_device(Work::Proxy, d3d, d3d, codec, fmt);
+        assert_eq!(proxy(Id::HEVC, Pixel::YUV420P10LE), d3d);
+        assert_eq!(proxy(Id::HEVC, Pixel::YUV422P), None);
+        assert_eq!(proxy(Id::H264, Pixel::YUV420P10LE), None);
+        assert_eq!(proxy(Id::PRORES, Pixel::YUV422P), None);
+    }
+}
+
 /// The threads a reader's codec runs on a hwaccel device: what the caller
 /// asked for, but never more than [`hardware::DEVICE_FRAME_THREADS`], and
 /// that many where it left the count to the codec (zero), which would be
@@ -646,6 +719,7 @@ struct Source {
 
 /// Decodes a file through libavcodec and libavfilter.
 pub struct Decoder {
+    work: Work,
     path: PathBuf,
     input: format::context::Input,
     stream: usize,
@@ -708,6 +782,27 @@ pub struct Decoder {
 impl Decoder {
     /// Opens `path` for decoding.
     pub fn open(path: impl AsRef<Path>, options: &DecodeOptions) -> Result<Self> {
+        Self::open_for(path, options, Work::Standard)
+    }
+
+    pub(crate) fn open_preview(path: &Path, options: &DecodeOptions) -> Result<Self> {
+        if hybrid_enabled() {
+            Self::open_for(path, options, Work::Preview)
+        } else {
+            Self::open(path, options)
+        }
+    }
+
+    /// Keep a background proxy inside its own smaller share of GPU memory.
+    pub fn open_proxy(path: &str, options: &DecodeOptions) -> Result<Self> {
+        if hybrid_enabled() {
+            Self::open_for(path, options, Work::Proxy)
+        } else {
+            Self::open(path, &options.clone().in_software())
+        }
+    }
+
+    fn open_for(path: impl AsRef<Path>, options: &DecodeOptions, work: Work) -> Result<Self> {
         ffi::init();
         // No slot rule on the chain, unlike the audio mix's: this graph is
         // the clip's own, in to out, and a chain that branches and rejoins
@@ -758,12 +853,11 @@ impl Decoder {
         // in software, so a track that says it has one goes there and to
         // no device.
         // https://github.com/jub0t/Concat/issues/429
-        let (decoder, accelerated) = match (
-            alpha_decoder(&stream),
-            options
-                .hardware
-                .device_for(codec, format, options.keyframes_only),
-        ) {
+        let normal = options
+            .hardware
+            .device_for(codec, format, options.keyframes_only);
+        let selected = choose_device(work, options.hardware.device(), normal, codec, format);
+        let (decoder, accelerated) = match (alpha_decoder(&stream), selected) {
             (Some(name), _) => match Self::open_codec(path, &stream, options, Codec::Named(name)) {
                 Ok((decoder, _)) => (decoder, None),
                 Err(error) => {
@@ -838,7 +932,7 @@ impl Decoder {
                         hardware::deep(format),
                         frame_threads,
                     );
-                    match hardware::charge(bytes) {
+                    match hardware::charge(bytes, work == Work::Proxy) {
                         Some(charge) => match Self::open_codec(
                             path,
                             &stream,
@@ -903,7 +997,13 @@ impl Decoder {
             });
         }
 
+        if work != Work::Standard && !options.keyframes_only {
+            let device = accelerated.as_ref().map(OnChip::device);
+            let mode = device.map_or("CPU", HwDevice::label);
+            log::info!("decode: {work:?} {codec:?} {coded:?} {format:?} opened on {mode}");
+        }
         let mut this = Self {
+            work,
             path: path.to_path_buf(),
             input,
             stream: stream_index,
@@ -1470,6 +1570,22 @@ impl Decoder {
     fn build_graph(&self, format: Pixel, width: u32, height: u32) -> Result<filter::Graph> {
         ffi::begin();
         let mut graph = filter::Graph::new();
+        // FFmpeg otherwise sizes every graph independently for the whole CPU.
+        // Leave the export graph and arbitrary effect chains alone.
+        if self.work != Work::Standard
+            && self.options.filter_chain.is_none()
+            && self.options.pre_chain.is_none()
+        {
+            let threads = if self.work == Work::Proxy || self.options.keyframes_only {
+                2
+            } else {
+                4
+            };
+            // SAFETY: this new graph has no filters or workers yet.
+            unsafe {
+                (*graph.as_mut_ptr()).nb_threads = threads;
+            }
+        }
         let args = format!(
             "video_size={width}x{height}:pix_fmt={}:time_base={}/{}:pixel_aspect=1/1",
             Into::<ffmpeg::sys::AVPixelFormat>::into(format).0,
