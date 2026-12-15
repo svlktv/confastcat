@@ -581,12 +581,18 @@ pub fn spawn_art<T: Send + 'static>(
 }
 
 /// Like [`spawn_art`], at the poster priority: a card's picture, ahead
-/// of every waveform and filmstrip, and on any free worker.
+/// of every waveform and filmstrip. Large bins keep a worker for playback.
 pub fn spawn_poster<T: Send + 'static>(
+    bulk: bool,
     work: impl FnOnce() -> T + Send + 'static,
     then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
 ) {
-    spawn_at(concat_media::Priority::Poster, work, then);
+    let priority = if bulk {
+        concat_media::Priority::BulkPoster
+    } else {
+        concat_media::Priority::Poster
+    };
+    spawn_at(priority, work, then);
 }
 
 /// Like [`spawn_art`], at the waveform priority: after the posters and
@@ -615,7 +621,13 @@ fn spawn_at<T: Send + 'static>(
     // Art is of the project open when it was asked for: a strip still
     // decoding when another project opens is dropped, not filed under it.
     let epoch = project_epoch();
-    concat_host::scheduler().submit(priority, move || deliver(Some(epoch), work(), then));
+    concat_host::scheduler().submit(priority, move || {
+        // The media queue outlives its project. Skip obsolete decodes
+        // before opening a file, not just when delivering the result.
+        if !stale(Some(epoch)) {
+            deliver(Some(epoch), work(), then);
+        }
+    });
 }
 
 /// Runs `body` on the event-loop thread from anywhere, with a full publish
@@ -742,7 +754,13 @@ pub struct CachedMediaArt {
 /// The cache key includes the media id plus the source file's size and mtime,
 /// so replacing a file with the same project media id naturally misses and
 /// regenerates fresh artwork.
-pub fn cached_media_art(project: &str, id: &str, path: &str, kind: MediaKind) -> CachedMediaArt {
+pub fn cached_media_art(
+    project: &str,
+    id: &str,
+    path: &str,
+    kind: MediaKind,
+    need_strip: bool,
+) -> CachedMediaArt {
     if kind == MediaKind::Audio {
         return CachedMediaArt {
             thumbnail: None,
@@ -754,6 +772,23 @@ pub fn cached_media_art(project: &str, id: &str, path: &str, kind: MediaKind) ->
     let stem = art_cache_stem(id, path);
 
     let thumbnail = image_at(&dir.join(format!("{stem}.thumb.jpg")));
+    if !need_strip {
+        // For a photo the strip IS the thumbnail. Share its pixels rather
+        // than scanning a directory and loading a second JPEG for each.
+        let strip = thumbnail
+            .as_ref()
+            .filter(|_| kind == MediaKind::Image)
+            .map(|image| {
+                let size = image.size();
+                CachedStrip {
+                    image: image.clone(),
+                    frames: 1,
+                    frame_width: size.width,
+                    height: size.height,
+                }
+            });
+        return CachedMediaArt { thumbnail, strip };
+    }
 
     let strip = std::fs::read_dir(&dir).ok().and_then(|entries| {
         let prefix = format!("{stem}.strip.");
@@ -1031,12 +1066,18 @@ pub fn media_poster(
     path: String,
     kind: MediaKind,
     duration: Option<f64>,
+    display: Option<(u32, u32)>,
     project: String,
 ) -> MediaPoster {
     let thumbnail = match kind {
-        MediaKind::Video | MediaKind::Image => {
-            media::card_still(&path, poster_instant(&kind, duration), POSTER_WIDTH).ok()
-        }
+        MediaKind::Video | MediaKind::Image => media::card_still_for_bin(
+            &path,
+            poster_instant(&kind, duration),
+            POSTER_WIDTH,
+            display,
+            kind == MediaKind::Image,
+        )
+        .ok(),
         MediaKind::Audio | MediaKind::Unknown(_) => None,
     };
     let strip = (kind == MediaKind::Image)
@@ -1048,7 +1089,8 @@ pub fn media_poster(
             &id,
             &path,
             thumbnail.as_ref(),
-            strip.as_ref().map(|(frame, frames)| (frame, *frames)),
+            // Recreated from this same picture by cached_media_art.
+            None,
         );
     }
     MediaPoster {

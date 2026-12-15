@@ -1023,11 +1023,26 @@ pub fn still_at(path: &str, seconds: f64, width: u32) -> Result<Frame, String> {
         as u32)
         .max(2)
         & !1;
+    exact_still(path, seconds, width, height, false)
+}
+
+fn exact_still(
+    path: &str,
+    seconds: f64,
+    width: u32,
+    height: u32,
+    artwork: bool,
+) -> Result<Frame, String> {
     let mut options = DecodeOptions::default().scaled_to(width, height);
     if seconds > 0.0 {
         options = options.starting_at(Rational::approximate(seconds).unwrap_or(Rational::ZERO));
     }
-    let mut decoder = Decoder::open(path, &options).map_err(describe)?;
+    let mut decoder = if artwork {
+        Decoder::open_artwork(path, &options)
+    } else {
+        Decoder::open(path, &options)
+    }
+    .map_err(describe)?;
     match decoder.next_frame().map_err(describe)? {
         Some(frame) => Ok(frame),
         // Past the end: the file's first frame beats nothing.
@@ -1061,9 +1076,32 @@ pub fn still_at(path: &str, seconds: f64, width: u32) -> Result<Frame, String> {
 /// (an encoder's scene cuts) hands them back out of order, a later one
 /// first.
 pub fn card_still(path: &str, seconds: f64, width: u32) -> Result<Frame, String> {
-    match keyframe_still(path, seconds, width) {
-        Ok((frame, landed)) if serves_as_card(&frame, landed, seconds) => Ok(frame),
-        _ => still_at(path, seconds, width),
+    card_still_for_bin(path, seconds, width, None, false)
+}
+
+/// The bin already has the displayed dimensions from import. Reuse them
+/// rather than opening the container again just for the aspect ratio.
+pub fn card_still_for_bin(
+    path: &str,
+    seconds: f64,
+    width: u32,
+    display: Option<(u32, u32)>,
+    still: bool,
+) -> Result<Frame, String> {
+    let (w, h) = match display {
+        Some((w, h)) if w > 0 && h > 0 => (w, h),
+        _ => {
+            let info = concat_media::probe(path).map_err(describe)?;
+            let video = info.require_video().map_err(describe)?;
+            (video.width, video.height)
+        }
+    };
+    let height =
+        ((f64::from(width) * f64::from(h) / f64::from(w)).round() as u32).clamp(2, 4096) & !1;
+    match keyframe_still(path, seconds, width, height) {
+        // A dark photo is still its own correct thumbnail.
+        Ok((frame, landed)) if still || serves_as_card(&frame, landed, seconds) => Ok(frame),
+        _ => exact_still(path, seconds, width, height, true),
     }
 }
 
@@ -1076,13 +1114,12 @@ fn serves_as_card(frame: &Frame, landed: Option<f64>, seconds: f64) -> bool {
 
 /// The keyframe at or before `seconds`, for [`card_still`], and where the
 /// decoder says it is shown.
-fn keyframe_still(path: &str, seconds: f64, width: u32) -> Result<(Frame, Option<f64>), String> {
-    let info = concat_media::probe(path).map_err(describe)?;
-    let video = info.require_video().map_err(describe)?;
-    let height = ((f64::from(width) * f64::from(video.height) / f64::from(video.width)).round()
-        as u32)
-        .max(2)
-        & !1;
+fn keyframe_still(
+    path: &str,
+    seconds: f64,
+    width: u32,
+    height: u32,
+) -> Result<(Frame, Option<f64>), String> {
     let mut options = DecodeOptions::default()
         .scaled_to(width, height)
         .nearest_keyframes()

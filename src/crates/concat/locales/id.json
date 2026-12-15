@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Selama \"Tempelkan penanda putar\" di bilah alat menyala, menyeret penanda putar menggerakkannya dalam langkah ini, dihitung dari awal linimasa. Di dekat tepi klip, ketukan, atau kunci, penanda putar berhenti di sana.",
   "settings.playheadStepsSnapOff": "Tombol \"Tempelkan penanda putar\" di bilah alat mati, jadi penanda putar bergerak mulus.",
   "settings.portNote": "Port adalah angka dari 1 sampai 65535.",
+  "settings.lightImport": "Impor ringan",
+  "settings.lightImportHint": "Mulai 16 berkas, gambar mini langsung dimuat. Salinan video, strip bingkai, dan gelombang audio dibuat saat pratinjau atau penyuntingan.",
   "settings.proxies": "Salinan scrub",
   "settings.proxiesHint": "Aktif: setiap video mendapat salinan kecil, dibuat sekali di latar belakang, yang dibaca playhead saat Anda menyeretnya sehingga gambar tetap mengikuti. Sekitar 50 MB disk per menit rekaman. Nonaktif: scrubbing membaca file Anda apa adanya dan tertinggal.",
   "settings.rememberLayout": "Ingat tata letak",

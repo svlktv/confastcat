@@ -68,6 +68,7 @@ pub enum SettingsMsg {
     /// The scrub copies switch: whether every video gets a small copy that
     /// a scrub reads; see `Preferences::scrub_copies`.
     ProxiesChanged(bool),
+    LightImportChanged(bool),
     /// The remember-layout switch: whether a launch opens on the last
     /// session's panels and window size.
     RememberLayoutChanged(bool),
@@ -446,6 +447,11 @@ impl SettingsPane {
                 log::info!("settings: Playhead steps {step:?}");
                 studio.prefs.playhead_step = Some(step);
                 studio.prefs.save(&studio.host.dirs);
+            }
+            SettingsMsg::LightImportChanged(on) => {
+                studio.prefs.light_import = Some(on);
+                studio.prefs.save(&studio.host.dirs);
+                studio.refresh_art();
             }
             SettingsMsg::ProxiesChanged(on) => {
                 log::info!("settings: Scrub copies {}", on_off(on));
@@ -1272,6 +1278,7 @@ impl SettingsPane {
             playhead_snap: studio.prefs.playhead_snaps(),
             playhead_step: studio.prefs.playhead_step().index() as i32,
             proxies: studio.prefs.scrub_copies(),
+            light_import: studio.prefs.light_import(),
             remember_layout: studio.prefs.remembers_layout(),
             gpu: !studio.prefs.draws_in_software(),
             gpu_switchable: cfg!(any(windows, target_os = "linux", target_os = "macos")),

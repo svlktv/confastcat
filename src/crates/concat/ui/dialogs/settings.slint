@@ -84,6 +84,7 @@ export struct SettingsData {
     playhead-step: int,
     /// large files get a smaller copy for playback
     proxies: bool,
+    light-import: bool,
     /// a launch opens with the panels and the window where the last
     /// session left them
     remember-layout: bool,
@@ -697,6 +698,7 @@ export component SettingsDialog inherits Sheet {
     /// `playhead-step`.
     callback playhead-step-changed(index: int);
     callback proxies-changed(on: bool);
+    callback light-import-changed(on: bool);
     callback remember-layout-changed(on: bool);
     callback gpu-changed(on: bool);
     callback magnetic-changed(on: bool);
@@ -1077,6 +1079,16 @@ export component SettingsDialog inherits Sheet {
                     on: root.data.proxies;
                     open: false;
                     switched(on) => { root.proxies-changed(on); }
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.lightImport");
+                    hint: I18n.t("settings.lightImportHint");
+                    switchable: true;
+                    on: root.data.light-import;
+                    open: false;
+                    switched(on) => { root.light-import-changed(on); }
                 }
 
                 // On, the next launch opens with the panels where this one

@@ -192,10 +192,12 @@ impl MediaBin {
                 if paths.is_empty() || studio.session.is_none() {
                     return;
                 }
+                let epoch = crate::host::project_epoch();
                 spawn_in_project(
                     move || {
                         paths
                             .iter()
+                            .take_while(|_| crate::host::project_epoch() == epoch)
                             .map(|path| media::probe(&path.to_string_lossy()))
                             .collect::<Vec<_>>()
                     },

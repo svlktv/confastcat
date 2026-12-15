@@ -19,6 +19,9 @@ impl Studio {
     /// Gives every media item the row Slint knows it by; see
     /// `MediaBin::assign_rows`.
     pub(super) fn assign_media_rows(&mut self) {
+        if self.media_scan.defer() {
+            return;
+        }
         let mut bin = std::mem::take(&mut self.media);
         bin.assign_rows(self.doc());
         self.media = bin;
@@ -29,16 +32,29 @@ impl Studio {
     /// that plays another of its media's streams, that stream's waveform
     /// too, so a lane shows the sound it will make.
     pub(crate) fn request_media_art(&mut self) {
+        if self.media_scan.defer() {
+            return;
+        }
         // A song's beats are heard alongside its waveform; see beats.rs.
         self.request_beats();
         let Some(session) = self.session.as_ref() else {
             return;
         };
         let project_path = session.path().to_owned();
-        // With proxies on in Settings, a file larger than HD gets a proxy
-        // for playback and the filmstrips, written once on the scheduler's
-        // proxy lane; see concat_host::proxy. Asked once per file per
-        // project. Off, the default, nothing is written.
+        let doc = self.doc();
+        let plan = import_policy::ImportPlan::new(
+            doc.media.len(),
+            self.prefs.light_import(),
+            doc.items
+                .iter()
+                .filter_map(|(_, clip)| match &clip.content {
+                    Content::Media(cut) => Some(cut.media.to_string()),
+                    _ => None,
+                }),
+            self.source.as_ref().map(|source| source.media_id.as_str()),
+        );
+        // A deferred video is not marked as prepared. Its first source
+        // preview or edit will therefore still request the proxy.
         type Unproxied = (
             String,
             String,
@@ -51,7 +67,7 @@ impl Studio {
             .filter(|_| self.prefs.scrub_copies())
             .filter(|(_, item)| item.kind == model::MediaKind::Video && !item.placeholder)
             .map(|(id, item)| (id.to_string(), item))
-            .filter(|(id, _)| !self.proxied.contains(id))
+            .filter(|(id, _)| plan.prepare(id) && !self.proxied.contains(id))
             .filter_map(|(id, item)| {
                 let size = item.size?;
                 Some((
@@ -83,6 +99,7 @@ impl Studio {
             kind: model::MediaKind,
             has_audio: bool,
             duration: Option<f64>,
+            display: Option<(u32, u32)>,
             /// The stream whose waveform alone is wanted, or `None` for
             /// the item's own art: its picture, filmstrip and waveform.
             stream: Option<u32>,
@@ -97,13 +114,15 @@ impl Studio {
             kind: item.kind.clone(),
             has_audio: item.has_sound,
             duration: item.length.map(doc_view::len_secs),
+            display: item.size.map(|s| (s.width.get(), s.height.get())),
             stream,
             range: item.range.as_ref().and_then(concat_export::engine_range),
         };
         let mut wanted: Vec<Want> = doc_view::bin(doc)
             .filter(|(_, item)| !item.placeholder && !item.path.is_empty())
             .filter(|(id, item)| {
-                self.missing_art(&id.to_string(), &item.kind, item.has_sound)
+                let id = id.to_string();
+                self.missing_art(&id, &item.kind, item.has_sound, plan.prepare(&id))
                     .any()
             })
             .map(|(id, item)| want_of(id, item, None))
@@ -138,9 +157,9 @@ impl Studio {
             wanted.push(want_of(cut.media, item, Some(stream)));
         }
         // Each piece of art is a job of its own, on the scheduler's lane
-        // for it (see host.rs): the cards' pictures first and on every
-        // worker, then the waveforms, then the filmstrips, a few at a
-        // time. A card shows its picture the moment its one frame is
+        // for it (see host.rs): pictures first, reserving a worker for
+        // playback on large imports, then waveforms, then filmstrips.
+        // A card shows its picture the moment its one frame is
         // decoded, never after a filmstrip - its own, or those of every
         // file imported before it.
         for want in wanted {
@@ -150,6 +169,7 @@ impl Studio {
                 kind,
                 has_audio,
                 duration,
+                display,
                 stream,
                 range,
             } = want;
@@ -168,16 +188,18 @@ impl Studio {
             // starting a decoder. Peaks already have their own disk cache in
             // concat-media; thumbnails and filmstrips are what used to be
             // recreated on every project open.
-            let mut missing = self.missing_art(&id, &kind, has_audio);
+            let prepare = plan.prepare(&id);
+            let mut missing = self.missing_art(&id, &kind, has_audio, prepare);
             if missing.poster || missing.strip {
-                let cached = cached_media_art(&project_path, &id, &path, kind.clone());
+                let cached =
+                    cached_media_art(&project_path, &id, &path, kind.clone(), missing.strip);
                 if let Some(image) = cached.thumbnail {
                     self.media.thumbs.insert(id.clone(), image);
                 }
                 if let Some(strip) = cached.strip {
                     self.strips.insert(id.clone(), strip.into());
                 }
-                missing = self.missing_art(&id, &kind, has_audio);
+                missing = self.missing_art(&id, &kind, has_audio, prepare);
             }
 
             if missing.poster {
@@ -185,7 +207,8 @@ impl Studio {
                 let (id, path, project, kind) =
                     (id.clone(), path.clone(), project.clone(), kind.clone());
                 spawn_poster(
-                    move || media_poster(id, path, kind, duration, project),
+                    plan.bulk(),
+                    move || media_poster(id, path, kind, duration, display, project),
                     |studio, _, _, poster: MediaPoster| {
                         let key = poster_key(&poster.id);
                         studio.art_pending.remove(&key);
@@ -244,6 +267,7 @@ impl Studio {
         id: &str,
         kind: &model::MediaKind,
         has_audio: bool,
+        prepare_video: bool,
     ) -> MissingArt {
         let open = |key: &str| !self.art_pending.contains(key) && !self.art_failed.contains(key);
         MissingArt {
@@ -252,9 +276,10 @@ impl Studio {
                     || (*kind == model::MediaKind::Image && !self.strips.contains_key(id)))
                 && open(&poster_key(id)),
             strip: *kind == model::MediaKind::Video
+                && prepare_video
                 && !self.strips.contains_key(id)
                 && open(&strip_key(id)),
-            peaks: (*kind == model::MediaKind::Audio || has_audio)
+            peaks: (*kind == model::MediaKind::Audio || (has_audio && prepare_video))
                 && !self.peaks.contains_key(id)
                 && open(&art_key(id, None)),
         }

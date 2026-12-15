@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Enquanto \"Ajustar o cabeçote\" da barra de ferramentas está ligado, arrastar o cabeçote o move nesses passos, contados a partir do início da linha do tempo. Perto da borda de um clipe, de uma batida ou de um quadro-chave, ele para ali.",
   "settings.playheadStepsSnapOff": "O botão \"Ajustar o cabeçote\" da barra de ferramentas está desligado, então o cabeçote se move de forma contínua.",
   "settings.portNote": "Uma porta é um número de 1 a 65535.",
+  "settings.lightImport": "Importação leve",
+  "settings.lightImportHint": "A partir de 16 arquivos, as miniaturas são carregadas de imediato. Cópias, tiras e ondas do vídeo são criadas ao visualizar ou editar.",
   "settings.proxies": "Cópias de navegação",
   "settings.proxiesHint": "Ligado: cada vídeo ganha uma cópia pequena, feita uma vez em segundo plano, que o cursor de reprodução lê enquanto você o arrasta, para a imagem acompanhar. Cerca de 50 MB de disco por minuto de gravação. Desligado: a navegação lê seus arquivos como estão e fica para trás.",
   "settings.rememberLayout": "Lembrar o layout",

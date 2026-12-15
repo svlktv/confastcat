@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Mientras «Ajustar el cabezal» de la barra de herramientas está activado, al arrastrar el cabezal se mueve en estos pasos, contados desde el inicio de la línea de tiempo. Cerca del borde de un clip, un pulso o un fotograma clave, se coloca ahí.",
   "settings.playheadStepsSnapOff": "El botón «Ajustar el cabezal» de la barra de herramientas está desactivado, así que el cabezal se mueve de forma continua.",
   "settings.portNote": "Un puerto es un número del 1 al 65535.",
+  "settings.lightImport": "Importación ligera",
+  "settings.lightImportHint": "Con 16 archivos o más, las miniaturas se cargan al instante. Las copias, tiras y ondas de vídeo se crean al previsualizar o editar.",
   "settings.proxies": "Copias de desplazamiento",
   "settings.proxiesHint": "Activado: cada vídeo obtiene una copia pequeña, creada una vez en segundo plano, que el cabezal lee al arrastrarlo para que la imagen siga el ritmo. Unos 50 MB de disco por minuto de metraje. Desactivado: el desplazamiento lee tus archivos tal cual y se queda atrás.",
   "settings.rememberLayout": "Recordar el diseño",

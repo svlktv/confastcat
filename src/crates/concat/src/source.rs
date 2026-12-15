@@ -146,6 +146,10 @@ impl Studio {
             self.source_toggle();
         }
         self.request_preview();
+        // Source selection does not change the document revision.
+        if media.kind == MediaKind::Video && self.prefs.light_import() {
+            self.request_media_art();
+        }
     }
 
     /// A card on the Audio page was clicked: its sound plays through the

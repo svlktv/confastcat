@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "工具栏的“吸附播放头”开启时，拖动播放头会按这里的步长移动，从时间线开头算起。靠近片段边缘、节拍或关键帧时，则落在它们上面。",
   "settings.playheadStepsSnapOff": "工具栏的“吸附播放头”按钮已关闭，因此播放头平滑移动。",
   "settings.portNote": "端口是 1 到 65535 之间的数字。",
+  "settings.lightImport": "轻量导入",
+  "settings.lightImportHint": "有 16 个或更多文件时，立即加载缩略图，预览或剪辑时才生成视频代理、胶片条和波形。",
   "settings.proxies": "拖动预览副本",
   "settings.proxiesHint": "开启后，每个视频会在后台生成一次小副本，拖动播放头时读取它，画面能跟上你的手。每分钟素材约占 50 MB 磁盘。关闭后，拖动时直接读取原文件，会跟不上。",
   "settings.rememberLayout": "记住布局",

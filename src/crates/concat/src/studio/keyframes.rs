@@ -2128,6 +2128,7 @@ impl Studio {
             self.art_pending.len() + self.posters_pending.len(),
             // Scrub copies switched on in Settings are seen to at once.
             self.prefs.scrub_copies(),
+            self.prefs.light_import(),
         );
         if self.art_stamp == Some(stamp) {
             if !self.on_start {

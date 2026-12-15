@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Zolang ‘Afspeelkop uitlijnen’ in de werkbalk aan staat, beweegt de afspeelkop bij slepen in deze stappen, geteld vanaf het begin van de tijdlijn. Vlak bij de rand van een clip, een beat of een sleutel komt hij daar terecht.",
   "settings.playheadStepsSnapOff": "De knop ‘Afspeelkop uitlijnen’ in de werkbalk staat uit, dus de afspeelkop beweegt vloeiend.",
   "settings.portNote": "Een poort is een getal van 1 tot 65535.",
+  "settings.lightImport": "Licht importeren",
+  "settings.lightImportHint": "Vanaf 16 bestanden verschijnen miniaturen meteen. Videokopieën, filmstroken en golfvormen worden gemaakt bij voorvertoning of montage.",
   "settings.proxies": "Scrubkopieën",
   "settings.proxiesHint": "Aan: elke video krijgt een kleine kopie, eenmalig op de achtergrond gemaakt, die de afspeelkop leest terwijl je sleept, zodat het beeld bijblijft. Ongeveer 50 MB schijfruimte per minuut beeld. Uit: scrubben leest je bestanden zoals ze zijn en loopt achter.",
   "settings.rememberLayout": "Indeling onthouden",

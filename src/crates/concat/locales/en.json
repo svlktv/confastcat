@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "While the toolbar's Snap playhead is on, dragging the playhead moves it in these steps, counted from the start of the timeline. Near a clip's edge, a beat or a key, it lands on that instead.",
   "settings.playheadStepsSnapOff": "The toolbar's Snap playhead button is off, so the playhead moves smoothly.",
   "settings.portNote": "A port is a number from 1 to 65535.",
+  "settings.lightImport": "Light import",
+  "settings.lightImportHint": "With 16 or more files, prepare video proxies, strips and waveforms only when previewed or used on a timeline. Thumbnails load immediately.",
   "settings.proxies": "Scrub copies",
   "settings.proxiesHint": "On, each video gets a small copy, made once in the background, that the playhead reads as you drag it, so the picture keeps up. About 50 MB of disk a minute of footage. Off, scrubbing reads your files as they are and lags behind.",
   "settings.rememberLayout": "Remember layout",

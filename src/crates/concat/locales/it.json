@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Finché «Aggancia la testina» nella barra degli strumenti è attivo, trascinando la testina la si sposta a questi passi, contati dall'inizio della timeline. Vicino al bordo di una clip, a un battito o a un fotogramma chiave, si posa lì.",
   "settings.playheadStepsSnapOff": "Il pulsante «Aggancia la testina» nella barra degli strumenti è disattivato, quindi la testina si muove in modo continuo.",
   "settings.portNote": "Una porta è un numero da 1 a 65535.",
+  "settings.lightImport": "Importazione leggera",
+  "settings.lightImportHint": "Da 16 file, le miniature si caricano subito. Copie video, strisce e forme d’onda vengono create all’anteprima o al montaggio.",
   "settings.proxies": "Copie di scorrimento",
   "settings.proxiesHint": "Attivo: ogni video riceve una piccola copia, creata una volta in background, che la testina legge mentre la trascini, così l'immagine tiene il passo. Circa 50 MB di disco per minuto di girato. Disattivo: lo scorrimento legge i file così come sono e resta indietro.",
   "settings.rememberLayout": "Ricorda il layout",

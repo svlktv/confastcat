@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Tant que « Aimanter la tête de lecture » est activé dans la barre d'outils, la tête de lecture se déplace par ces pas quand on la fait glisser, comptés depuis le début de la timeline. Près du bord d'un clip, d'un temps ou d'une image clé, elle s'y pose à la place.",
   "settings.playheadStepsSnapOff": "Le bouton « Aimanter la tête de lecture » de la barre d'outils est désactivé : la tête de lecture se déplace en continu.",
   "settings.portNote": "Un port est un nombre de 1 à 65535.",
+  "settings.lightImport": "Importation légère",
+  "settings.lightImportHint": "Dès 16 fichiers, les vignettes se chargent immédiatement. Copies vidéo, bandes et formes d’onde sont préparées à la prévisualisation ou au montage.",
   "settings.proxies": "Copies de défilement",
   "settings.proxiesHint": "Activé : chaque vidéo reçoit une petite copie, créée une fois en arrière-plan, que la tête de lecture lit pendant que vous la faites glisser, pour que l'image suive. Environ 50 Mo de disque par minute de rush. Désactivé : le défilement lit vos fichiers tels quels et prend du retard.",
   "settings.rememberLayout": "Mémoriser la disposition",

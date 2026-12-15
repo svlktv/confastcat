@@ -401,6 +401,8 @@ pub struct Preferences {
     /// playback only; the `false` saved under that name was that default,
     /// not anyone's choice, so it is left behind with the old name.
     pub scrub_copies: Option<bool>,
+    /// Defer full-length video work on large imports until first use.
+    pub light_import: Option<bool>,
     /// Drawing in software: the window and the compositor on the
     /// platform's software rasteriser (WARP, lavapipe) instead of the GPU,
     /// as the person chose in Settings > General or with `concat
@@ -576,6 +578,11 @@ impl Preferences {
     /// `playhead_step`.
     pub fn playhead_step(&self) -> PlayheadStep {
         self.playhead_step.unwrap_or_default()
+    }
+
+    /// Only changes when heavy work starts, never the proxy preference.
+    pub fn light_import(&self) -> bool {
+        self.light_import.unwrap_or(true)
     }
 
     /// Whether videos get scrub copies; see `scrub_copies`.

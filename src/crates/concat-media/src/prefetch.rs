@@ -55,6 +55,8 @@ pub enum Priority {
     /// enough to take the worker kept for playback - so a folder's cards
     /// fill in on every worker, ahead of any waveform or filmstrip.
     Poster,
+    /// A large bin's cards. Keep one worker free for playback.
+    BulkPoster,
     /// A file's waveform: one pass through its sound, quick beside a
     /// filmstrip's pictures and, for a sound file, its card's picture -
     /// so it is not left waiting behind the filmstrips of the footage
@@ -68,10 +70,11 @@ pub enum Priority {
 
 impl Priority {
     /// Every priority, most urgent first.
-    pub const ALL: [Priority; 6] = [
+    pub const ALL: [Priority; 7] = [
         Priority::Playback,
         Priority::Filmstrip,
         Priority::Poster,
+        Priority::BulkPoster,
         Priority::Waveform,
         Priority::Artwork,
         Priority::Proxy,
@@ -83,7 +86,7 @@ impl Priority {
     fn background(self) -> bool {
         matches!(
             self,
-            Priority::Waveform | Priority::Artwork | Priority::Proxy
+            Priority::BulkPoster | Priority::Waveform | Priority::Artwork | Priority::Proxy
         )
     }
 }
@@ -557,8 +560,8 @@ mod tests {
         let pool = Arc::new(ReaderPool::new(4096, 2));
         let path = std::path::Path::new("memory://prefetch/test");
         pool.hold_still(path, Arc::new(Frame::black(8, 8)));
-        let request = FrameRequest::new(path, concat_core::time::Rational::ZERO, 8, 8)
-            .as_still(true);
+        let request =
+            FrameRequest::new(path, concat_core::time::Rational::ZERO, 8, 8).as_still(true);
         let scheduler = Prefetcher::new(pool, 2);
         for at in (0..32).rev() {
             let time = f64::from(at) * 5.0;
@@ -708,6 +711,36 @@ mod tests {
         // were queued starts where it starts; the other waits for them all.
         let order = order.lock().unwrap().clone();
         assert_eq!(order.last().map(String::as_str), Some("art-1"), "{order:?}");
+    }
+
+    #[test]
+    fn confastcat_bulk_thumbnails_leave_room_for_playback() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let prefetcher = Prefetcher::new(Arc::new(ReaderPool::new(1024, 1)), 2);
+        let (entered, waiting) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let gate = Arc::new(Mutex::new(gate));
+        for _ in 0..70 {
+            let entered = entered.clone();
+            let gate = Arc::clone(&gate);
+            prefetcher.submit(Priority::BulkPoster, move || {
+                let _ = entered.send(());
+                let _ = gate.lock().unwrap().recv();
+            });
+        }
+        waiting
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a thumbnail");
+        let (played, seen) = mpsc::channel();
+        prefetcher.submit(Priority::Playback, move || {
+            let _ = played.send(());
+        });
+        let responsive = seen.recv_timeout(Duration::from_secs(2)).is_ok();
+        drop(release);
+        prefetcher.drain();
+        assert!(responsive);
+        assert_eq!(waiting.try_iter().count(), 69, "all cards still complete");
     }
 
     /// With two workers, one is kept clear of background work: two

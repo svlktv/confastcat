@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Khi \"Bám đầu phát\" trên thanh công cụ đang bật, kéo đầu phát sẽ di chuyển nó theo các bước này, tính từ đầu dòng thời gian. Gần mép clip, nhịp hoặc khung hình chính, nó sẽ dừng ở đó.",
   "settings.playheadStepsSnapOff": "Nút \"Bám đầu phát\" trên thanh công cụ đang tắt, nên đầu phát di chuyển mượt.",
   "settings.portNote": "Cổng là một số từ 1 đến 65535.",
+  "settings.lightImport": "Nhập nhẹ",
+  "settings.lightImportHint": "Từ 16 tệp, ảnh thu nhỏ được tải ngay. Bản sao video, dải khung hình và dạng sóng được tạo khi xem trước hoặc chỉnh sửa.",
   "settings.proxies": "Bản sao để tua",
   "settings.proxiesHint": "Bật: mỗi video có một bản sao nhỏ, tạo một lần trong nền, mà đầu phát đọc khi bạn kéo nên hình ảnh theo kịp tay. Khoảng 50 MB ổ đĩa cho mỗi phút cảnh quay. Tắt: khi tua sẽ đọc tệp gốc của bạn và bị trễ.",
   "settings.rememberLayout": "Ghi nhớ bố cục",

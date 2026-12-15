@@ -2460,6 +2460,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_settings_playhead_step_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Settings(SettingsMsg::PlayheadStepChanged(index)));
     }));
+    app.on_settings_light_import_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Settings(SettingsMsg::LightImportChanged(on)));
+    }));
     app.on_settings_proxies_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::ProxiesChanged(on)));
     }));

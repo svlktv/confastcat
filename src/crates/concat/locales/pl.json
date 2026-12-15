@@ -756,6 +756,8 @@
   "settings.playheadStepsHint": "Gdy „Przyciągaj głowicę odtwarzania” na pasku narzędzi jest włączone, przeciągana głowica przesuwa się o te kroki, liczone od początku osi czasu. Blisko krawędzi klipu, uderzenia lub klatki kluczowej trafia na nie.",
   "settings.playheadStepsSnapOff": "Przycisk „Przyciągaj głowicę odtwarzania” na pasku narzędzi jest wyłączony, więc głowica przesuwa się płynnie.",
   "settings.portNote": "Port to liczba od 1 do 65535.",
+  "settings.lightImport": "Lekki import",
+  "settings.lightImportHint": "Od 16 plików miniatury wczytują się od razu. Kopie wideo, paski klatek i przebiegi dźwięku powstają podczas podglądu lub montażu.",
   "settings.proxies": "Kopie do przewijania",
   "settings.proxiesHint": "Włączone: każdy film dostaje małą kopię, tworzoną raz w tle, którą czyta głowica podczas przeciągania, więc obraz nadąża. Około 50 MB na dysku na minutę materiału. Wyłączone: przewijanie czyta pliki takie, jakie są, i się spóźnia.",
   "settings.rememberLayout": "Zapamiętaj układ",

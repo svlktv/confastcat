@@ -75,6 +75,7 @@ mod chains;
 mod copy_tests;
 mod edit;
 mod gestures;
+mod import_policy;
 mod inspector;
 mod keyboard;
 mod keyframes;
@@ -1089,7 +1090,8 @@ pub struct Studio {
     /// What the last art scan was for: the document's revision, the
     /// screen, and how much was pending. The scan runs when one of them
     /// changes and is a comparison on the pointer stream between.
-    art_stamp: Option<(u64, bool, usize, bool)>,
+    art_stamp: Option<(u64, bool, usize, bool, bool)>,
+    media_scan: import_policy::DeferredScan,
     /// Media whose proxy has been seen to, this project: `proxy::ensure`
     /// costs two stats of the file, and once is enough.
     proxied: HashSet<String>,
@@ -2977,6 +2979,7 @@ impl Studio {
             art_pending: HashSet::new(),
             art_failed: HashSet::new(),
             art_stamp: None,
+            media_scan: Default::default(),
             proxied: HashSet::new(),
             window_pending: HashSet::new(),
             waves: RefCell::new(HashMap::new()),

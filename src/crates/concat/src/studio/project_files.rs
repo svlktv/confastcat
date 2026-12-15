@@ -575,9 +575,14 @@ impl Studio {
                 self.start = pane;
             }
             crate::panes::Msg::Media(msg) => {
+                self.media_scan.begin();
                 let mut pane = std::mem::take(&mut self.media);
                 pane.update(msg, self);
                 self.media = pane;
+                if self.media_scan.end() {
+                    self.assign_media_rows();
+                    self.request_media_art();
+                }
             }
             crate::panes::Msg::Monitor(msg) => {
                 let mut pane = std::mem::take(&mut self.monitor);

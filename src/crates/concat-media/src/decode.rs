@@ -58,6 +58,13 @@ pub(crate) fn hybrid_enabled() -> bool {
         && *ENABLED.get_or_init(|| std::env::var("CONFASTCAT_HYBRID").as_deref() != Ok("0"))
 }
 
+// Even a single thumbnail should not request every core on a dual-core
+// machine. Never widen a caller's explicit one-thread limit.
+fn artwork_threads(logical: usize, requested: u16) -> u16 {
+    let budget = if logical <= 2 { 1 } else { 2 };
+    if requested == 0 { budget } else { requested.min(budget) }
+}
+
 pub(crate) fn preview_index(rate: FrameRate, at: Rational) -> i64 {
     rate.frame_at(at + rate.frame_duration() / Rational::from_int(2))
 }
@@ -899,7 +906,9 @@ impl Decoder {
     /// Bound both codec and filter workers; preserve the caller's device.
     pub fn open_artwork(path: &str, options: &DecodeOptions) -> Result<Self> {
         if hybrid_enabled() {
-            Self::open_for(path, &options.clone().threaded(2), Work::Artwork)
+            let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
+            let threads = artwork_threads(logical, options.threads);
+            Self::open_for(path, &options.clone().threaded(threads), Work::Artwork)
         } else {
             Self::open(path, options)
         }
@@ -1997,6 +2006,19 @@ impl SeekableSource for Decoder {
 mod tests {
     use super::*;
     use crate::encode::RateMode;
+
+    #[test]
+    fn confastcat_bulk_artwork_codec_budget() {
+        for cores in 1..=64 {
+            let workers = (cores / 4).clamp(2, 4);
+            let threads = artwork_threads(cores, 0);
+            assert!((workers - 1) * usize::from(threads) <= cores.saturating_sub(1).max(1));
+            assert_eq!(artwork_threads(cores, 1), 1);
+            assert_eq!(artwork_threads(cores, 12), threads);
+        }
+        assert_eq!(artwork_threads(2, 0), 1);
+        assert_eq!(artwork_threads(4, 0), 2);
+    }
 
     /// A stream that starts late - MPEG-TS starts at 1.4 s by default, and
     /// the MTS files cameras write likewise - is read from its own first
