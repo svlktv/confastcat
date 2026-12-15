@@ -36,6 +36,9 @@ use ffmpeg_the_third::util::frame::video::Video;
 
 use crate::error::{Error, Result};
 use crate::feed;
+
+#[path = "balance.rs"]
+mod balance;
 use crate::ffi;
 use crate::hardware::{self, Device, HwDevice, HwPolicy, Seat};
 
@@ -53,6 +56,10 @@ pub(crate) fn hybrid_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(windows)
         && *ENABLED.get_or_init(|| std::env::var("CONFASTCAT_HYBRID").as_deref() != Ok("0"))
+}
+
+pub(crate) fn preview_index(rate: FrameRate, at: Rational) -> i64 {
+    rate.frame_at(at + rate.frame_duration() / Rational::from_int(2))
 }
 
 fn supported_420(codec: ffmpeg::codec::Id, format: Pixel) -> bool {
@@ -110,6 +117,98 @@ mod confastcat_tests {
         assert_eq!(proxy(Id::HEVC, Pixel::YUV422P), None);
         assert_eq!(proxy(Id::H264, Pixel::YUV420P10LE), None);
         assert_eq!(proxy(Id::PRORES, Pixel::YUV422P), None);
+    }
+
+    #[test]
+    fn packed_preview_keeps_the_plane_until_the_first_write() {
+        ffi::init();
+        for (format, deep) in [(Pixel::RGBA, None), (Pixel::RGBA64LE, Some(Signal::Pq))] {
+            let mut plane = Video::new(format, 128, 16);
+            plane.data_mut(0).fill(17);
+            let address = plane.data(0).as_ptr();
+            let mut frame = output_frame(plane, deep, true).unwrap();
+            assert_eq!(frame.pixels().as_ptr(), address);
+            assert_eq!(frame.signal(), deep.unwrap_or(Signal::Sdr));
+            let clone = frame.clone();
+            assert_ne!(clone.pixels().as_ptr(), address);
+            let id = frame.id();
+            frame.pixels_mut()[0] = 9;
+            assert_ne!(frame.id(), id);
+            assert_ne!(frame.pixels().as_ptr(), address);
+            assert_eq!(clone.pixels()[0], 17);
+            assert_eq!(frame.into_pixels()[0], 9);
+        }
+    }
+
+    #[test]
+    fn padding_never_becomes_image_data() {
+        ffi::init();
+        let mut plane = Video::new(Pixel::RGBA, 13, 3);
+        let stride = plane.stride(0);
+        plane.data_mut(0).fill(127);
+        plane.data_mut(0)[stride..stride + 52].fill(42);
+        let frame = output_frame(plane, None, true).unwrap();
+        assert_eq!(frame.pixels().len(), 156);
+        assert_eq!(frame.pixel(0, 1), Some([42; 4]));
+        assert_eq!(frame.pixel(0, 2), Some([127; 4]));
+        assert!(Frame::from_plane(13, 3, None, vec![0u8; 155]).is_none());
+    }
+
+    #[test]
+    fn warm_roll_matches_sequential_decode_through_a_pause_and_eof() {
+        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/vfr-still-screen.mp4"));
+        let options = DecodeOptions::default().in_software();
+        let mut preview = Decoder::open_for(path, &options, Work::Preview).unwrap();
+        let mut reference = Decoder::open(path, &options).unwrap();
+        let mut expected = Vec::new();
+        while let Some(frame) = reference.next_frame().unwrap() {
+            expected.push((reference.position().unwrap(), frame));
+        }
+        let first = preview.next_frame().unwrap().unwrap();
+        assert_eq!(first, expected[0].1);
+        for (target, wanted) in [(30, 8), (60, 60), (67, 67), (99, 68)] {
+            preview.roll_preview(FrameRate::THIRTY, target);
+            let frame = preview.next_frame().unwrap().unwrap();
+            let pts = Rational::new(wanted, 30);
+            assert_eq!(preview.position(), Some(pts));
+            assert_eq!(&frame, &expected.iter().find(|(t, _)| *t == pts).unwrap().1);
+        }
+        assert!(preview.next_frame().unwrap().is_none());
+        drop(preview);
+        assert_eq!(first, expected[0].1);
+    }
+}
+
+// Only keep a reference to software output from the RGBA graph. Hardware
+// surfaces stay with the decoder and are never pinned by the frame cache.
+struct Plane(Video);
+
+impl AsRef<[u8]> for Plane {
+    fn as_ref(&self) -> &[u8] {
+        self.0.data(0)
+    }
+}
+
+fn output_frame(filtered: Video, deep: Option<Signal>, retain: bool) -> Option<Frame> {
+    let width = filtered.width();
+    let height = filtered.height();
+    let row = (width as usize).checked_mul(if deep.is_some() { 8 } else { 4 })?;
+    let size = row.checked_mul(height as usize)?;
+    let stride = filtered.stride(0);
+    if row == 0 || height == 0 || stride < row || stride > i32::MAX as usize {
+        return None;
+    }
+    if retain && stride == row && filtered.data(0).len() == size {
+        return Frame::from_plane(width, height, deep, Plane(filtered));
+    }
+    let data = filtered.data(0);
+    let mut pixels = Vec::with_capacity(size);
+    for line in data.chunks_exact(stride).take(height as usize) {
+        pixels.extend_from_slice(&line[..row]);
+    }
+    match deep {
+        Some(signal) => Frame::from_rgba64(width, height, pixels, signal),
+        None => Frame::from_rgba(width, height, pixels),
     }
 }
 
@@ -721,6 +820,8 @@ struct Source {
 /// Decodes a file through libavcodec and libavfilter.
 pub struct Decoder {
     work: Work,
+    _extra_cpu: Option<Seat>,
+    roll: Option<(FrameRate, i64)>,
     path: PathBuf,
     input: format::context::Input,
     stream: usize,
@@ -857,7 +958,7 @@ impl Decoder {
                 Pixel::from(ffmpeg::sys::AVPixelFormat(raw)),
             )
         };
-        let software = || Self::open_codec(path, &stream, options, Codec::Software);
+
         // A WebM alpha layer is a plane the built-in VP8 and VP9 decoders
         // do not read, and no hwaccel hands it back either: the picture
         // would arrive opaque and cover the lanes below. libvpx reads it,
@@ -868,6 +969,28 @@ impl Decoder {
             .hardware
             .device_for(codec, format, options.keyframes_only);
         let selected = choose_device(work, options.hardware.device(), normal, codec, format);
+        let extra_cpu = if matches!(work, Work::Preview | Work::Proxy)
+            && !options.keyframes_only && selected == Some(HwDevice::D3d11va)
+            && options.hardware == HwPolicy::Preference && supported_420(codec, format)
+        {
+            let light = codec == ffmpeg::codec::Id::H264
+                && u64::from(coded.0) * u64::from(coded.1) <= 1920 * 1080;
+            balance::spare(work, light)
+        } else {
+            None
+        };
+        let limited;
+        let (options, selected) = if extra_cpu.is_some() {
+            let threads = if work == Work::Proxy { 2 } else { 3 };
+            limited = options.clone().threaded(match options.threads {
+                0 => threads,
+                n => n.min(threads),
+            });
+            (&limited, None)
+        } else {
+            (options, selected)
+        };
+        let software = || Self::open_codec(path, &stream, options, Codec::Software);
         let (decoder, accelerated) = match (alpha_decoder(&stream), selected) {
             (Some(name), _) => match Self::open_codec(path, &stream, options, Codec::Named(name)) {
                 Ok((decoder, _)) => (decoder, None),
@@ -1015,6 +1138,8 @@ impl Decoder {
         }
         let mut this = Self {
             work,
+            _extra_cpu: extra_cpu,
+            roll: None,
             path: path.to_path_buf(),
             input,
             stream: stream_index,
@@ -1356,6 +1481,7 @@ impl Decoder {
         self.discard_before = (!self.options.keyframes_only).then_some(to);
         self.discard_through = None;
         self.last_pts = None;
+        self.roll = None;
         self.origin = to;
         self.tick = 0;
         self.current = None;
@@ -1365,12 +1491,27 @@ impl Decoder {
         Ok(())
     }
 
+    // A warm preview reader can roll to a distant frame without downloading
+    // and filtering all its predecessors. The nearest frames still populate
+    // the scrub cache. Never skip inputs to a stateful filter.
+    pub(crate) fn roll_preview(&mut self, rate: FrameRate, target: i64) {
+        if self.work == Work::Preview
+            && self.last_pts.is_some() && self.discard_before.is_none()
+            && self.discard_through.is_none() && self.landing.is_none()
+            && !self.options.keyframes_only && self.options.frame_rate.is_none()
+            && self.options.filter_chain.is_none() && self.options.pre_chain.is_none()
+        {
+            self.roll = Some((rate, target));
+        }
+    }
+
     /// The next picture out of the codec, or `None` at the end of the file.
     /// After a seek the first is the picture on screen at the target: the
     /// one stamped there, or the last one before it when none is - frames
     /// before that never come out of here. A frame from a hwaccel device is
     /// copied back to memory before it does.
     fn next_source(&mut self) -> Result<Option<Source>> {
+        let mut roll = self.roll.take();
         loop {
             // Packets for other streams are skipped; the end of the file
             // drains the codec so its last few frames come out at all; a
@@ -1397,6 +1538,7 @@ impl Decoder {
                     // is the one on screen there.
                     (None, Some(short)) => {
                         self.discard_before = None;
+                        roll = None;
                         short
                     }
                     (None, None) => return Ok(None),
@@ -1467,6 +1609,24 @@ impl Decoder {
             {
                 continue;
             }
+            if let Some((rate, target)) = roll {
+                // Use exactly the pool's index rounding. Keep the last early
+                // frame for VFR gaps and EOF. If timestamps disappear, give
+                // the pool the last known index before it starts counting.
+                let at = pts.map(|t| preview_index(rate, t));
+                if at.is_some_and(|index| index < target) {
+                    self.short = Some(frame);
+                    continue;
+                }
+                if let Some(short) = self.short.take()
+                    && at != Some(target)
+                {
+                    self.stashed = Some(frame);
+                    frame = short;
+                    pts = stamp(&frame);
+                }
+                roll = None;
+            }
             // Read before the picture is copied off a device: the copy
             // carries the pixels, not the stream's timing.
             // SAFETY: a frame this reader owns; a plain field read.
@@ -1474,8 +1634,15 @@ impl Decoder {
                 .filter(|lasts| *lasts > Rational::ZERO);
             if let Some(&OnChip::Accel { device, format, .. }) = self.hardware.as_ref() {
                 if frame.format() == format {
+                    let timing = (self.work == Work::Preview && device == HwDevice::D3d11va
+                        && !self.options.keyframes_only).then(std::time::Instant::now);
                     frame = match hardware::download(&frame) {
-                        Ok(copy) => copy,
+                        Ok(copy) => {
+                            if let Some(started) = timing {
+                                balance::observe(started);
+                            }
+                            copy
+                        }
                         Err(error) => {
                             hardware::note_fallback(
                                 device,
@@ -1526,7 +1693,7 @@ impl Decoder {
         }
     }
 
-    /// Runs one decoded picture through the graph and copies the RGBA out.
+    /// Runs one decoded picture through the graph and takes its RGBA output.
     fn convert(&mut self, source: &Video) -> Result<Frame> {
         let key = (source.format(), source.width(), source.height());
         if self
@@ -1559,19 +1726,7 @@ impl Decoder {
         // deep frame - and only its row padding differs from the packed
         // buffer a Frame is.
         let deep = deep_output(&self.options, Some(&self.color));
-        let width = filtered.width();
-        let height = filtered.height();
-        let row = width as usize * if deep.is_some() { 8 } else { 4 };
-        let stride = filtered.stride(0);
-        let data = filtered.data(0);
-        let mut pixels = Vec::with_capacity(row * height as usize);
-        for y in 0..height as usize {
-            pixels.extend_from_slice(&data[y * stride..y * stride + row]);
-        }
-        let frame = match deep {
-            Some(signal) => Frame::from_rgba64(width, height, pixels, signal),
-            None => Frame::from_rgba(width, height, pixels),
-        };
+        let frame = output_frame(filtered, deep, self.work == Work::Preview);
         frame.ok_or_else(|| Error::Probe {
             path: self.path.clone(),
             detail: "the filtergraph produced a frame of the wrong size".to_owned(),
@@ -1589,7 +1744,7 @@ impl Decoder {
         {
             let threads = if self.work == Work::Artwork {
                 1
-            } else if self.work == Work::Proxy || self.options.keyframes_only {
+            } else if self.work == Work::Proxy || self.options.keyframes_only || self._extra_cpu.is_some() {
                 2
             } else {
                 4

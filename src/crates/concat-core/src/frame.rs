@@ -65,7 +65,37 @@ fn mint() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// An RGBA8 image.
+// confastcat, 2026-12-15. Keep the owner of a packed decoder plane alive
+// with its frame. A mutable consumer always gets its own Vec.
+enum Pixels {
+    Owned(Vec<u8>),
+    External(Box<dyn AsRef<[u8]> + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe>),
+}
+
+impl std::ops::Deref for Pixels {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::External(owner) => owner.as_ref().as_ref(),
+        }
+    }
+}
+
+impl std::ops::DerefMut for Pixels {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        if let Self::External(owner) = self {
+            *self = Self::Owned(owner.as_ref().as_ref().to_vec());
+        }
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::External(_) => unreachable!(),
+        }
+    }
+}
+
+/// A packed RGBA image.
 ///
 /// Width and height are fixed at construction, and the buffer is always
 /// exactly `width * height * 4` bytes, so indexing arithmetic cannot go wrong
@@ -73,7 +103,7 @@ fn mint() -> u64 {
 pub struct Frame {
     width: u32,
     height: u32,
-    pixels: Vec<u8>,
+    pixels: Pixels,
     /// Which picture this is; see [`Frame::id`].
     id: u64,
     /// Eight bits a channel, or sixteen for a deep frame.
@@ -89,7 +119,7 @@ impl Clone for Frame {
         Self {
             width: self.width,
             height: self.height,
-            pixels: self.pixels.clone(),
+            pixels: Pixels::Owned(self.pixels.to_vec()),
             id: mint(),
             depth: self.depth,
             signal: self.signal,
@@ -104,7 +134,7 @@ impl PartialEq for Frame {
             && self.height == other.height
             && self.depth == other.depth
             && self.signal == other.signal
-            && self.pixels == other.pixels
+            && self.pixels() == other.pixels()
     }
 }
 
@@ -133,7 +163,7 @@ impl Frame {
         Self {
             width,
             height,
-            pixels,
+            pixels: Pixels::Owned(pixels),
             id: mint(),
             depth: Depth::Eight,
             signal: Signal::Sdr,
@@ -145,7 +175,7 @@ impl Frame {
         Self {
             width,
             height,
-            pixels: vec![0u8; Self::byte_len(width, height)],
+            pixels: Pixels::Owned(vec![0u8; Self::byte_len(width, height)]),
             id: mint(),
             depth: Depth::Eight,
             signal: Signal::Sdr,
@@ -160,7 +190,7 @@ impl Frame {
         (pixels.len() == Self::byte_len(width, height)).then_some(Self {
             width,
             height,
-            pixels,
+            pixels: Pixels::Owned(pixels),
             id: mint(),
             depth: Depth::Eight,
             signal: Signal::Sdr,
@@ -173,10 +203,36 @@ impl Frame {
         (pixels.len() == Self::byte_len(width, height) * 2).then_some(Self {
             width,
             height,
-            pixels,
+            pixels: Pixels::Owned(pixels),
             id: mint(),
             depth: Depth::Sixteen,
             signal,
+        })
+    }
+
+    /// Keep a tightly packed, immutable plane without repacking. The owner
+    /// must expose the same bytes throughout its lifetime. A signal denotes
+    /// 16-bit channels, otherwise the plane is 8-bit SDR.
+    pub fn from_plane(
+        width: u32,
+        height: u32,
+        signal: Option<Signal>,
+        owner: impl AsRef<[u8]> + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe + 'static,
+    ) -> Option<Self> {
+        let deep = signal.is_some();
+        let expected = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(if deep { 8 } else { 4 })?;
+        if expected == 0 || owner.as_ref().len() != expected {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            pixels: Pixels::External(Box::new(owner)),
+            id: mint(),
+            depth: if deep { Depth::Sixteen } else { Depth::Eight },
+            signal: signal.unwrap_or(Signal::Sdr),
         })
     }
 
@@ -225,10 +281,12 @@ impl Frame {
         &mut self.pixels
     }
 
-    /// Consumes the frame and yields its buffer, so it can be handed to an
-    /// encoder without a copy.
+    /// Moves an owned buffer out, materialising a decoder plane if needed.
     pub fn into_pixels(self) -> Vec<u8> {
-        self.pixels
+        match self.pixels {
+            Pixels::Owned(bytes) => bytes,
+            Pixels::External(owner) => owner.as_ref().as_ref().to_vec(),
+        }
     }
 
     /// Byte offset of the pixel at `(x, y)`, or `None` if out of bounds.

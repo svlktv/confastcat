@@ -490,7 +490,7 @@ impl Reader {
         let index = self
             .decoder
             .position()
-            .map(|position| rate.frame_at(position + rate.frame_duration() / Rational::from_int(2)))
+            .map(|position| crate::decode::preview_index(rate, position))
             .unwrap_or(self.next_index.max(0));
         self.next_index = index + 1;
         Ok(Some((index, Arc::new(frame), true)))
@@ -1581,7 +1581,7 @@ impl ReaderPool {
     }
 
     /// Brings `reader` to `target` and returns the frame there, handing
-    /// every frame decoded on the way to `remember` under its own index -
+    /// each converted frame on the way to `remember` under its own index -
     /// the next scrub over this span is then free. `None` only when the
     /// file has no decodable picture at all.
     fn pull(
@@ -1603,7 +1603,15 @@ impl ReaderPool {
             return Ok(Some(frame));
         }
 
-        // Roll forward to the target, caching everything passed on the way.
+        // Keep short walks cached. For jumps of eight or more frames, let
+        // the plain preview decoder skip conversion until the target.
+        if self.preview && !facts.still && reader.ahead.is_none()
+            && matches!(plan_access(next, target), Access::Roll(n) if n >= 8)
+        {
+            reader.decoder.roll_preview(rate, target);
+        }
+
+        // Roll forward to the target, caching the frames returned.
         // Stops at end of stream too: a clip trimmed past its media's end,
         // where the last real frame is the honest answer. A frame past the
         // target, when the one before it fell short, means no frame has the

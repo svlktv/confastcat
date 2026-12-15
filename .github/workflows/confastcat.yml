@@ -144,11 +144,13 @@ jobs:
           key: ${{ matrix.target }}
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
 
-      - name: Test decoder policy and memory admission
+      - name: Test frame ownership, seeking and decoder policy
         shell: pwsh
         working-directory: src
         run: |
-          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} -- confastcat the_cache_evicts_least_recently_used_within_budget an_oversized_frame_is_served_but_never_cached a_held_still_is_served_at_any_size_and_replaced_whole jobs_run_in_priority_order
+          cargo test --locked -p concat-core --lib --target ${{ matrix.target }} -- frame::tests
+          if ($LASTEXITCODE -ne 0) { throw "core frame tests failed" }
+          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} -- confastcat a_seek_into_a_still_screen_shows_the_picture_held_there the_cache_evicts_least_recently_used_within_budget an_oversized_frame_is_served_but_never_cached a_held_still_is_served_at_any_size_and_replaced_whole jobs_run_in_priority_order
           if ($LASTEXITCODE -ne 0) { throw "decoder tests failed" }
       - name: Build
         timeout-minutes: 100
@@ -286,15 +288,3 @@ jobs:
           gh release create "confastcat-$version" confastcat-setup.exe SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "confastcat $version · Windows x64" --notes-file "$notes"
-      - name: Describe changes in the first release once
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag=confastcat-0.2.14.1
-          old=$(gh release view "$tag" --json body --jq .body --repo "$GITHUB_REPOSITORY")
-          if [[ "$(printf %s "$old" | sha256sum | cut -d' ' -f1)" == "3f8b157a3f36f02e55b7dc69fdc66a64ed21e609aa6d203ae97e9803b7c0c9b2" ]]; then
-            cp releases/0.2.14.1.md "$RUNNER_TEMP/notes.md"
-            printf '\nSHA-256 `%s`\n' "${old##* }" >> "$RUNNER_TEMP/notes.md"
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
