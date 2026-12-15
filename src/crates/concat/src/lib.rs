@@ -3116,6 +3116,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             let asked = pool.asked();
             let (seen, trimmed) = quiet.get();
             if asked != seen {
+                // confastcat, 2026-12-15. Rebalance only during active use.
+                #[cfg(windows)]
+                crate::host::spawn_detached(|| {
+                    if let Some(free) = concat_host::memory::available() {
+                        concat_host::scheduler()
+                            .pool()
+                            .tune_preview_cache(concat_host::memory::total(), free);
+                    }
+                });
                 quiet.set((asked, false));
                 return;
             }

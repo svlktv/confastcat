@@ -134,6 +134,9 @@ pub struct MonitorPane {
     asked: Option<std::time::Instant>,
     /// How the frames of the current playback arrived.
     cadence: Cadence,
+    // confastcat, 2026-12-15. Only moving Half playback may step down.
+    adaptive: concat_media::prefetch::PlaybackQuality,
+    last_view: Option<(u32, u32, bool, bool)>,
     /// The instant last asked for, and when the playhead last moved: a
     /// move within [`SCRUB_GAP`] of the one before is a scrub.
     moved: Option<(f32, std::time::Instant)>,
@@ -217,6 +220,9 @@ impl MonitorPane {
                 let fps = f64::from(studio.frame_rate());
                 let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
                 if spec.moving && result.is_ok() {
+                    if self.quality_of(studio.doc()) == 1 {
+                        self.adaptive.observe(wait, fps);
+                    }
                     self.cadence
                         .count((spec.time * fps + 1e-6).floor() as i64, wait);
                 } else if !spec.moving {
@@ -241,6 +247,7 @@ impl MonitorPane {
                 }
             }
             MonitorMsg::QualityChanged(index) => {
+                self.adaptive = Default::default();
                 if let Some(id) = doc_view::showing(studio.doc()) {
                     self.quality
                         .insert(id.to_string(), (index.max(0) as usize).min(2));
@@ -248,7 +255,11 @@ impl MonitorPane {
                 self.request(studio, Lane::Main);
             }
             MonitorMsg::Opened => self.failed = false,
-            MonitorMsg::Closed => self.image = slint::Image::default(),
+            MonitorMsg::Closed => {
+                self.image = slint::Image::default();
+                self.last_view = None;
+                self.adaptive = Default::default();
+            }
         }
     }
 
@@ -369,7 +380,10 @@ impl MonitorPane {
         if !refine {
             self.rest.stop();
         }
-        let quality = self.quality_of(studio.doc());
+        if !moving {
+            self.adaptive = Default::default();
+        }
+        let quality = self.adaptive.tier(self.quality_of(studio.doc()), moving);
         let (width, height) = Self::frame_size(quality, studio.output_size());
         let Some((clips, settings)) = studio.preview_clips() else {
             return;
@@ -403,6 +417,11 @@ impl MonitorPane {
             self.cadence.report(frame.rate.display_per_second());
         }
         let monitor = studio.host.monitor.clone();
+        let view = (width, height, spec.proxy, spec.nearest);
+        if self.last_view.replace(view).is_some_and(|old| old != view) {
+            monitor.cancel_prefetch();
+        }
+        let ticket = monitor.prefetch_ticket();
         if refine {
             self.refining = true;
         } else {
@@ -441,7 +460,9 @@ impl MonitorPane {
                     } else {
                         2
                     };
-                    spawn_detached(move || monitor.prefetch(clips, &settings, spec, ahead));
+                    spawn_detached(move || {
+                        monitor.prefetch_if_current(ticket, clips, &settings, spec, ahead)
+                    });
                 }
                 frame
             },

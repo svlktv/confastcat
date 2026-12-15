@@ -45,10 +45,11 @@ use crate::hardware::{self, Device, HwDevice, HwPolicy, Seat};
 enum Work {
     Standard,
     Preview,
+    Artwork,
     Proxy,
 }
 
-fn hybrid_enabled() -> bool {
+pub(crate) fn hybrid_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(windows)
         && *ENABLED.get_or_init(|| std::env::var("CONFASTCAT_HYBRID").as_deref() != Ok("0"))
@@ -70,7 +71,7 @@ fn choose_device(
     codec: ffmpeg::codec::Id,
     format: Pixel,
 ) -> Option<HwDevice> {
-    if work == Work::Standard {
+    if matches!(work, Work::Standard | Work::Artwork) {
         return normal;
     }
     if preferred == Some(HwDevice::D3d11va) && supported_420(codec, format) {
@@ -793,6 +794,16 @@ impl Decoder {
         }
     }
 
+    /// confastcat, 2026-12-15. Several thumbnail/strip jobs run at once.
+    /// Bound both codec and filter workers; preserve the caller's device.
+    pub fn open_artwork(path: &str, options: &DecodeOptions) -> Result<Self> {
+        if hybrid_enabled() {
+            Self::open_for(path, &options.clone().threaded(2), Work::Artwork)
+        } else {
+            Self::open(path, options)
+        }
+    }
+
     /// Keep a background proxy inside its own smaller share of GPU memory.
     pub fn open_proxy(path: &str, options: &DecodeOptions) -> Result<Self> {
         if hybrid_enabled() {
@@ -997,7 +1008,7 @@ impl Decoder {
             });
         }
 
-        if work != Work::Standard && !options.keyframes_only {
+        if matches!(work, Work::Preview | Work::Proxy) && !options.keyframes_only {
             let device = accelerated.as_ref().map(OnChip::device);
             let mode = device.map_or("CPU", HwDevice::label);
             log::info!("decode: {work:?} {codec:?} {coded:?} {format:?} opened on {mode}");
@@ -1576,7 +1587,9 @@ impl Decoder {
             && self.options.filter_chain.is_none()
             && self.options.pre_chain.is_none()
         {
-            let threads = if self.work == Work::Proxy || self.options.keyframes_only {
+            let threads = if self.work == Work::Artwork {
+                1
+            } else if self.work == Work::Proxy || self.options.keyframes_only {
                 2
             } else {
                 4

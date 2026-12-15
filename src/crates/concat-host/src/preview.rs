@@ -70,6 +70,8 @@ pub struct Monitor {
     /// The files a coming cut leads into that playback has already sent
     /// to be opened early, so each is opened once and not once a frame.
     early: Arc<Mutex<Vec<PathBuf>>>,
+    // confastcat, 2026-12-15. Detached plans may finish out of order.
+    serial: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(feature = "gpu")]
     gpu: Option<Arc<Mutex<concat_render::WgpuCompositor>>>,
 }
@@ -102,6 +104,7 @@ impl Monitor {
             pool: Arc::clone(crate::scheduler().pool()),
             plan: Arc::new(Mutex::new(None)),
             early: Arc::new(Mutex::new(Vec::new())),
+            serial: Arc::default(),
             #[cfg(feature = "gpu")]
             gpu: None,
         }
@@ -125,6 +128,7 @@ impl Monitor {
             pool: Arc::clone(crate::scheduler().pool()),
             plan: Arc::new(Mutex::new(None)),
             early: Arc::new(Mutex::new(Vec::new())),
+            serial: Arc::default(),
             gpu: Some(Arc::new(Mutex::new(
                 concat_render::WgpuCompositor::with_device(device, queue)
                     .watching(lost)
@@ -386,6 +390,19 @@ impl Monitor {
         sources.pixels(strict).map(|pixels| (pixels, exact))
     }
 
+    /// Stamp a request before handing it to a worker, not when it runs.
+    pub fn prefetch_ticket(&self) -> u64 {
+        self.serial.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
+    }
+
+    /// Cancel detached plans and release the old playback window.
+    pub fn cancel_prefetch(&self) {
+        self.prefetch_ticket();
+        let mut early = self.early.lock().unwrap_or_else(|e| e.into_inner());
+        early.clear();
+        crate::scheduler().cancel_ahead();
+    }
+
     /// Decode-ahead for the playback stream: hands the scheduler the next
     /// `frames` instants after `spec.time`, so the following
     /// [`Monitor::frame`] pulls are cache hits instead of decode waits.
@@ -399,6 +416,22 @@ impl Monitor {
         spec: FrameSpec,
         frames: u32,
     ) {
+        self.prefetch_if_current(self.prefetch_ticket(), clips, settings, spec, frames);
+    }
+
+    /// Ignore an old, detached request once the monitor asks for another.
+    pub fn prefetch_if_current(
+        &self,
+        ticket: u64,
+        clips: Arc<Vec<ExportClip>>,
+        settings: &DocumentSettings,
+        spec: FrameSpec,
+        frames: u32,
+    ) {
+        let current = || self.serial.load(std::sync::atomic::Ordering::Acquire) == ticket;
+        if !current() {
+            return;
+        }
         let plan = self.plan_for(clips, settings, spec);
         let moments = concat_export::preview_moments(
             &plan,
@@ -415,17 +448,24 @@ impl Monitor {
         // Once per file: this runs every frame, the pool opens a reader
         // outside its lock, and a file sent again before its first open
         // finished would be opened again beside it.
+        let far = if spec.moving {
+            concat_export::preview_moments(&plan, spec.time + NEXT_CUT, 1, spec.proxy)
+                .pop()
+                .map(|far| far.frames)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut early = self
             .early
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !current() {
+            return;
+        }
         if !spec.moving {
             early.clear();
         } else {
-            let far = concat_export::preview_moments(&plan, spec.time + NEXT_CUT, 1, spec.proxy)
-                .pop()
-                .map(|far| far.frames)
-                .unwrap_or_default();
             let near = |path: &PathBuf| {
                 moments
                     .iter()
@@ -443,14 +483,19 @@ impl Monitor {
             early.extend(fresh.iter().map(|request| request.path.clone()));
             if !fresh.is_empty() {
                 let pool = Arc::clone(&self.pool);
+                let pending = Arc::clone(&self.early);
                 crate::scheduler().submit(concat_media::Priority::Filmstrip, move || {
                     for request in &fresh {
-                        let _ = pool.frame(request);
+                        // A seek can overtake a cut queued behind a filmstrip.
+                        let needed = pending.lock().is_ok_and(|set| set.contains(&request.path));
+                        if needed {
+                            let _ = pool.frame(request);
+                        }
                     }
                 });
             }
         }
-        drop(early);
+        // Keep the scheduling section ordered with cancel_prefetch().
         crate::scheduler().advance(
             concat_media::Cursor {
                 time: spec.time,
@@ -559,6 +604,7 @@ impl Monitor {
     /// Forgets every cached frame, reader and plan, for when the project
     /// closes.
     pub fn clear(&self) {
+        self.cancel_prefetch();
         self.pool.clear();
         *self
             .plan

@@ -578,6 +578,7 @@ pub fn filmstrip_between(
 
 /// One pass through the footage from `from`, each tile taking the first
 /// frame at or past its instant. Exact, and cheap while the pass is short.
+// confastcat, 2026-12-15. Use bounded readers for strips and bin cards.
 fn read_through(
     path: &str,
     from: f64,
@@ -595,7 +596,7 @@ fn read_through(
     if from > 0.0 {
         options = options.starting_at(Rational::approximate(from).unwrap_or(Rational::ZERO));
     }
-    let mut decoder = Decoder::open(path, &options).map_err(describe)?;
+    let mut decoder = Decoder::open_artwork(path, &options).map_err(describe)?;
     let count = tiles.len();
     let mut index = 0;
     let mut produced = 0u64;
@@ -650,7 +651,7 @@ fn keyframe_tiles(
     height: u32,
     tiles: &mut [Option<Frame>],
 ) -> Result<bool, String> {
-    let mut decoder = Decoder::open(
+    let mut decoder = Decoder::open_artwork(
         path,
         &DecodeOptions::default()
             .scaled_to(width, height)
@@ -690,7 +691,7 @@ fn seek_each(
     height: u32,
     tiles: &mut [Option<Frame>],
 ) -> Result<(), String> {
-    let mut decoder = Decoder::open(
+    let mut decoder = Decoder::open_artwork(
         path,
         &DecodeOptions::default()
             .scaled_to(width, height)
@@ -1089,7 +1090,7 @@ fn keyframe_still(path: &str, seconds: f64, width: u32) -> Result<(Frame, Option
     if seconds > 0.0 {
         options = options.starting_at(Rational::approximate(seconds).unwrap_or(Rational::ZERO));
     }
-    let mut decoder = Decoder::open(path, &options).map_err(describe)?;
+    let mut decoder = Decoder::open_artwork(path, &options).map_err(describe)?;
     let frame = decoder
         .next_frame()
         .map_err(describe)?

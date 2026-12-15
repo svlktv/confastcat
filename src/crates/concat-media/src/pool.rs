@@ -40,7 +40,7 @@
 //! decoder the way the paced decoders beside it do. The two paths of one
 //! export then agree to the pixel.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -243,15 +243,15 @@ struct TreatedKey {
 
 /// A byte-budgeted LRU of decoded frames.
 ///
-/// Plain and measurable on purpose: a `HashMap` plus a logical clock, evicting
-/// the least-recently-touched frame until the budget holds. At preview sizes a
-/// frame is ~2-4 MB, so the default budget holds a few hundred frames - many
-/// seconds of scrub history.
+/// confastcat, 2026-12-15. The second index orders keys by last use.
+/// Removing N old frames used to scan the entire hash table N times
+/// while the playback and scrub workers waited for the same lock.
 pub struct FrameCache<K> {
     budget: usize,
     held: usize,
     tick: u64,
     frames: HashMap<K, (Arc<Frame>, u64)>,
+    oldest: BTreeMap<u64, K>,
 }
 
 impl<K: Hash + Eq + Clone> FrameCache<K> {
@@ -262,16 +262,18 @@ impl<K: Hash + Eq + Clone> FrameCache<K> {
             held: 0,
             tick: 0,
             frames: HashMap::new(),
+            oldest: BTreeMap::new(),
         }
     }
 
     fn get(&mut self, key: &K) -> Option<Arc<Frame>> {
+        let (frame, touched) = self.frames.get_mut(key)?;
         self.tick += 1;
-        let tick = self.tick;
-        self.frames.get_mut(key).map(|(frame, touched)| {
-            *touched = tick;
-            Arc::clone(frame)
-        })
+        if let Some(owned) = self.oldest.remove(touched) {
+            self.oldest.insert(self.tick, owned);
+        }
+        *touched = self.tick;
+        Some(Arc::clone(frame))
     }
 
     /// Whether `key` is held, without counting as a use of it.
@@ -287,7 +289,9 @@ impl<K: Hash + Eq + Clone> FrameCache<K> {
             return;
         }
         self.tick += 1;
-        if let Some((previous, _)) = self.frames.insert(key, (frame, self.tick)) {
+        self.oldest.insert(self.tick, key.clone());
+        if let Some((previous, stamp)) = self.frames.insert(key, (frame, self.tick)) {
+            self.oldest.remove(&stamp);
             self.held -= previous.pixels().len();
         }
         self.held += bytes;
@@ -298,12 +302,7 @@ impl<K: Hash + Eq + Clone> FrameCache<K> {
     /// are held.
     fn shrink_to(&mut self, keep: usize) {
         while self.held > keep {
-            let Some(oldest) = self
-                .frames
-                .iter()
-                .min_by_key(|(_, (_, touched))| *touched)
-                .map(|(key, _)| key.clone())
-            else {
+            let Some((_, oldest)) = self.oldest.pop_first() else {
                 break;
             };
             if let Some((evicted, _)) = self.frames.remove(&oldest) {
@@ -321,7 +320,8 @@ impl<K: Hash + Eq + Clone> FrameCache<K> {
             .cloned()
             .collect();
         for key in gone {
-            if let Some((frame, _)) = self.frames.remove(&key) {
+            if let Some((frame, stamp)) = self.frames.remove(&key) {
+                self.oldest.remove(&stamp);
                 self.held -= frame.pixels().len();
             }
         }
@@ -806,6 +806,20 @@ const SPARSE_BYTES: usize = 384 * 1024 * 1024;
 /// and shows one.
 const STILLS_HELD: usize = 24;
 
+// Include our own reclaimable frames when estimating headroom. Otherwise
+// filling the cache would shrink the next budget and evict those same frames.
+fn preview_budget(total: Option<u64>, available: u64, held: usize) -> usize {
+    const MIB: u64 = 1024 * 1024;
+    let Some(total) = total else {
+        return ReaderPool::frame_budget(None);
+    };
+    let ceiling = (total / 16).clamp(256 * MIB, 2048 * MIB);
+    let room = available.saturating_add(held as u64);
+    let spare = room.saturating_sub(2048 * MIB) / 4;
+    let step = 128 * MIB;
+    (spare / step * step).clamp(256 * MIB, ceiling) as usize
+}
+
 impl ReaderPool {
     /// A pool with `cache_bytes` of frame cache and up to `max_readers` warm
     /// decoders. A quarter of the budget goes to treated frames, which are
@@ -862,6 +876,23 @@ impl ReaderPool {
     pub fn for_preview(mut self) -> Self {
         self.preview = true;
         self
+    }
+
+    /// Change the RAM limit for screen frames, leaving export pools alone.
+    /// This runs on a worker, never on the window's event loop.
+    pub fn tune_preview_cache(&self, total: Option<u64>, available: u64) {
+        if !self.preview || !crate::decode::hybrid_enabled() {
+            return;
+        }
+        let bytes = preview_budget(total, available, self.cached_bytes());
+        if let Ok(mut cache) = self.sources.lock() {
+            cache.budget = bytes / 4 * 3;
+            cache.shrink_to(bytes / 4 * 3);
+        }
+        if let Ok(mut cache) = self.treated.lock() {
+            cache.budget = bytes / 4;
+            cache.shrink_to(bytes / 4);
+        }
     }
 
     /// How many frames have been asked of the pool so far: unchanged
@@ -1914,6 +1945,39 @@ pub(crate) mod tests {
         );
         assert_eq!(level_for((1080, 1920), (270, 480)), (270, 480));
         assert_eq!(level_for((7, 5), (2, 2)), (2, 2), "even, and at least two");
+    }
+
+    #[test]
+    fn confastcat_cache_refresh_replacement_and_bulk_eviction() {
+        let mut cache = FrameCache::new(16 * 1024);
+        for i in 0..1024 {
+            cache.insert(i, Arc::new(Frame::black(2, 2)));
+        }
+        for i in 0..256 {
+            cache.get(&i).unwrap();
+        }
+        cache.drop_where(|i| *i % 2 == 0);
+        cache.insert(1, Arc::new(Frame::black(2, 2)));
+        assert_eq!(cache.len(), 512);
+        assert_eq!(cache.oldest.len(), cache.len());
+        cache.shrink_to(32);
+        assert!(cache.holds(&255) && cache.holds(&1));
+        assert_eq!(cache.held(), 32);
+        cache.shrink_to(0);
+        assert!(cache.is_empty() && cache.oldest.is_empty());
+    }
+
+    #[test]
+    fn confastcat_memory_pressure_reduces_the_preview_budget() {
+        const M: u64 = 1024 * 1024;
+        let ram = Some(32768 * M);
+        assert_eq!(preview_budget(ram, 14000 * M, 0), (2048 * M) as usize);
+        assert_eq!(preview_budget(ram, 768 * M, 0), (256 * M) as usize);
+        assert_eq!(
+            preview_budget(ram, 6144 * M, 0),
+            preview_budget(ram, 5120 * M, (1024 * M) as usize)
+        );
+        assert_eq!(preview_budget(None, 0, 0), (512 * M) as usize);
     }
 
     #[test]

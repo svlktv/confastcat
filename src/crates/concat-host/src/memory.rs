@@ -31,6 +31,18 @@ fn read() -> Option<u64> {
 /// Windows: `GlobalMemoryStatusEx`, the total physical memory it reports.
 #[cfg(windows)]
 fn read() -> Option<u64> {
+    windows_memory().map(|(total, _)| total)
+}
+
+/// Current available memory, sampled off the event thread by the preview.
+#[cfg(windows)]
+pub fn available() -> Option<u64> {
+    windows_memory().map(|(_, free)| free)
+}
+
+// confastcat, 2026-12-15. Read both counters from the same OS snapshot.
+#[cfg(windows)]
+fn windows_memory() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     // SAFETY: the struct is plain data, zeroed and then given its own
     // length as the call requires; the call only writes into it.
@@ -38,7 +50,7 @@ fn read() -> Option<u64> {
         let mut status: MEMORYSTATUSEX = std::mem::zeroed();
         status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
         (GlobalMemoryStatusEx(&mut status) != 0 && status.ullTotalPhys > 0)
-            .then_some(status.ullTotalPhys)
+            .then_some((status.ullTotalPhys, status.ullAvailPhys))
     }
 }
 

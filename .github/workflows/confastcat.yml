@@ -5,10 +5,8 @@ on:
   push:
     branches: [confastcat]
     paths:
-      - 'src/**'
-      - 'assets/**'
-      - 'scripts/ci/**'
-      - '.github/workflows/confastcat.yml'
+      # Add a new versioned changelog with each published build.
+      - 'releases/*.md'
 
 permissions:
   contents: read
@@ -66,6 +64,10 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' src/Cargo.toml | head -1)
+          revision=$(ls releases/*.md | sort -V | tail -1)
+          revision=$(basename "$revision" .md)
+          [[ "$revision" =~ ^[0-9]+(\.[0-9]+){3}$ && "$revision" == "$version."* ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Concat $version for ${{ matrix.target }}"
 
@@ -146,7 +148,7 @@ jobs:
         shell: pwsh
         working-directory: src
         run: |
-          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} confastcat
+          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} -- confastcat the_cache_evicts_least_recently_used_within_budget an_oversized_frame_is_served_but_never_cached a_held_still_is_served_at_any_size_and_replaced_whole jobs_run_in_priority_order
           if ($LASTEXITCODE -ne 0) { throw "decoder tests failed" }
       - name: Build
         timeout-minutes: 100
@@ -232,7 +234,7 @@ jobs:
             choco install innosetup --no-progress -y | Out-Null
           }
           if (-not (Test-Path $iscc)) { throw "Inno Setup is not at $iscc" }
-          & $iscc "/DVersion=$env:VERSION" "/DArch=${{ matrix.inno }}" "/DSuffix=${{ matrix.arch }}" `
+          & $iscc "/DVersion=${{ steps.version.outputs.revision }}" "/DArch=${{ matrix.inno }}" "/DSuffix=${{ matrix.arch }}" `
             "/DStage=$PWD\stage\$name" "/DOut=$PWD\stage" assets\windows\concat.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with $LASTEXITCODE" }
 
@@ -264,6 +266,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: releases
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: confastcat-windows
@@ -273,8 +279,22 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
-          tag="confastcat-0.2.14.${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" confastcat-setup.exe SHA256SUMS.txt \
+          version=$(find releases -maxdepth 1 -name '*.md' -printf '%f\n' | sed 's/\.md$//' | sort -V | tail -1)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+          notes="releases/$version.md"
+          test -s "$notes"
+          gh release create "confastcat-$version" confastcat-setup.exe SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "confastcat 0.2.14.${GITHUB_RUN_NUMBER} · Windows x64" \
-            --notes "Unofficial fork of jub0t/Concat 0.2.14 (AGPL-3.0-or-later). Windows x64 installer, unsigned. D3D11VA preview and proxy decoding with CPU fallback. Installs separately. See the README for test instructions. SHA-256: $(cut -d' ' -f1 SHA256SUMS.txt)"
+            --title "confastcat $version · Windows x64" --notes-file "$notes"
+      - name: Describe changes in the first release once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=confastcat-0.2.14.1
+          old=$(gh release view "$tag" --json body --jq .body --repo "$GITHUB_REPOSITORY")
+          if [[ "$(printf %s "$old" | sha256sum | cut -d' ' -f1)" == "3f8b157a3f36f02e55b7dc69fdc66a64ed21e609aa6d203ae97e9803b7c0c9b2" ]]; then
+            cp releases/0.2.14.1.md "$RUNNER_TEMP/notes.md"
+            printf '\nSHA-256 `%s`\n' "${old##* }" >> "$RUNNER_TEMP/notes.md"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

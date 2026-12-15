@@ -134,6 +134,55 @@ impl Cursor {
     }
 }
 
+/// confastcat, 2026-12-15. Only Half playback adapts. Full is an explicit
+/// request for original detail and a paused frame always uses the chosen tier.
+#[derive(Default)]
+pub struct PlaybackQuality {
+    reduced: bool,
+    samples: u16,
+    slow: u16,
+}
+
+impl PlaybackQuality {
+    /// Count a late decode only when the request actually missed its deadline.
+    /// A timeline jump alone is not proof of a performance problem.
+    pub fn observe(&mut self, wait: std::time::Duration, fps: f64) {
+        let cost = wait.as_secs_f64() * fps.clamp(1.0, 240.0);
+        if self.reduced {
+            // Recover only after sustained headroom, avoiding a resize each cut.
+            if cost < 0.55 {
+                self.samples += 1;
+            } else {
+                self.samples = 0;
+            }
+            if self.samples >= 120 {
+                log::info!("playback: resuming half-size preview");
+                *self = Self::default();
+            }
+        } else {
+            self.samples += 1;
+            self.slow += (cost > 1.0) as u16;
+            if self.samples == 12 {
+                self.reduced = self.slow >= 6;
+                self.slow = 0;
+                self.samples = 0;
+                if self.reduced {
+                    log::info!("playback: late frames, using quarter-size preview");
+                }
+            }
+        }
+    }
+
+    /// The actual monitor size. The user's setting is never overwritten.
+    pub fn tier(&self, chosen: usize, moving: bool) -> usize {
+        if moving && chosen == 1 && self.reduced {
+            2
+        } else {
+            chosen
+        }
+    }
+}
+
 /// One instant ahead of the cursor and the frames it is made of.
 #[derive(Clone, Debug)]
 pub struct Moment {
@@ -272,6 +321,19 @@ impl Prefetcher {
         *lock(&self.shared.cursor)
     }
 
+    /// Drop speculative work immediately on scrub, plan change or close.
+    /// Leave other lanes, the decoded LRU and the foreground reader intact.
+    pub fn cancel_ahead(&self) {
+        let mut queue = lock(&self.lane.queue);
+        let mut queued = lock(&self.shared.queued);
+        self.shared.generation.fetch_add(1, Ordering::AcqRel);
+        *lock(&self.shared.cursor) = None;
+        queue.lanes[Priority::Playback as usize].clear();
+        queued.clear();
+        lock(&self.shared.pinned).clear();
+        self.lane.done.notify_all();
+    }
+
     /// Moves the cursor and queues `ahead`, nearest first, to be decoded
     /// into the pool. A cursor that carries on from the last one - playback
     /// running on - keeps what was queued for it and adds only the frames
@@ -289,6 +351,14 @@ impl Prefetcher {
                 (time * 1_000_000.0) as i64
             }
         };
+        // Publish the cursor, generation and work list in one order. A worker
+        // commits under queued, so it cannot unqueue a newer request for the
+        // same time after a seek.
+        let mut queue = lock(&self.lane.queue);
+        if queue.closed {
+            return;
+        }
+        let mut queued = lock(&self.shared.queued);
         let before = lock(&self.shared.cursor).replace(cursor);
         let continues = before.is_some_and(|before| cursor.continues(before, frame_seconds));
         let generation = if continues {
@@ -298,17 +368,18 @@ impl Prefetcher {
         };
         *lock(&self.shared.slack) = frame_seconds;
 
-        let mut queue = lock(&self.lane.queue);
-        if queue.closed {
-            return;
-        }
-        let mut queued = lock(&self.shared.queued);
         // Read under `queued`: a job pins its frames before it leaves
         // `queued`, so an instant is in one or the other here, never
         // between them and queued twice.
         let held: Vec<i64> = {
             let mut pinned = lock(&self.shared.pinned);
-            pinned.retain(|(time, _)| !cursor.passed(*time, frame_seconds));
+            if continues {
+                pinned.retain(|(time, _)| !cursor.passed(*time, frame_seconds));
+            } else {
+                // In particular a jump backwards must not pin every frame
+                // from the old, far-away location until playback catches up.
+                pinned.clear();
+            }
             pinned.iter().map(|(time, _)| index(*time)).collect()
         };
         if !continues {
@@ -324,22 +395,25 @@ impl Prefetcher {
             let shared = Arc::clone(&self.shared);
             queue.lanes[Priority::Playback as usize].push_back(Box::new(move || {
                 let current = || shared.generation.load(Ordering::Acquire) == generation;
-                if !current() {
-                    return;
-                }
-                let slack = *lock(&shared.slack);
-                if !lock(&shared.cursor).is_some_and(|now| now.passed(moment.time, slack)) {
-                    let frames: Vec<Arc<Frame>> = moment
-                        .frames
-                        .iter()
-                        .filter_map(|request| shared.pool.frame(request).ok())
-                        .collect();
-                    if current() {
-                        lock(&shared.pinned).push((moment.time, frames));
+                let useful = || {
+                    let slack = *lock(&shared.slack);
+                    current() && lock(&shared.cursor).is_some_and(|c| !c.passed(moment.time, slack))
+                };
+                let mut frames = Vec::with_capacity(moment.frames.len());
+                for request in &moment.frames {
+                    if !useful() {
+                        break;
+                    }
+                    if let Ok(frame) = shared.pool.frame(request) {
+                        frames.push(frame);
                     }
                 }
+                let mut queued = lock(&shared.queued);
                 if current() {
-                    lock(&shared.queued).retain(|queued| *queued != at);
+                    if frames.len() == moment.frames.len() && useful() {
+                        lock(&shared.pinned).push((moment.time, frames));
+                    }
+                    queued.retain(|queued| *queued != at);
                 }
             }));
         }
@@ -477,6 +551,58 @@ mod tests {
     use super::*;
     use concat_core::time::FrameRate;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn confastcat_seek_releases_distant_frames_and_cancel_drops_pins() {
+        let pool = Arc::new(ReaderPool::new(4096, 2));
+        let path = std::path::Path::new("memory://prefetch/test");
+        pool.hold_still(path, Arc::new(Frame::black(8, 8)));
+        let request = FrameRequest::new(path, concat_core::time::Rational::ZERO, 8, 8)
+            .as_still(true);
+        let scheduler = Prefetcher::new(pool, 2);
+        for at in (0..32).rev() {
+            let time = f64::from(at) * 5.0;
+            scheduler.advance(
+                Cursor {
+                    time,
+                    direction: Direction::Forward,
+                    rate: 1.0,
+                },
+                1.0 / 60.0,
+                vec![Moment {
+                    time: time + 0.1,
+                    frames: vec![request.clone()],
+                }],
+            );
+            scheduler.drain();
+            assert_eq!(scheduler.held_instants(), vec![time + 0.1]);
+        }
+        scheduler.cancel_ahead();
+        assert_eq!(scheduler.held_ahead(), 0);
+        assert!(scheduler.cursor().is_none());
+    }
+
+    #[test]
+    fn confastcat_quality_ignores_a_single_stall_and_recovers() {
+        use std::time::Duration;
+        let mut q = PlaybackQuality::default();
+        q.observe(Duration::from_millis(250), 60.0);
+        for _ in 0..11 {
+            q.observe(Duration::from_millis(2), 60.0);
+        }
+        assert_eq!(q.tier(1, true), 1);
+        for _ in 0..12 {
+            q.observe(Duration::from_millis(22), 60.0);
+        }
+        assert_eq!(q.tier(1, true), 2);
+        assert_eq!(q.tier(0, true), 0);
+        assert_eq!(q.tier(2, true), 2);
+        assert_eq!(q.tier(1, false), 1);
+        for _ in 0..120 {
+            q.observe(Duration::from_millis(4), 60.0);
+        }
+        assert_eq!(q.tier(1, true), 1);
+    }
 
     /// A job that panics is counted as finished: the worker carries on,
     /// the next job runs, and a drain returns rather than waiting on a
