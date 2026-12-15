@@ -297,7 +297,7 @@ impl From<concat_media::MediaInfo> for MediaSummary {
 /// Reports what is inside a media file. Opening a file on a slow or network
 /// volume takes real time, so call this off the UI thread.
 pub fn probe(path: &str) -> Result<MediaSummary, String> {
-    concat_media::probe(path)
+    concat_media::probe::probe_summary(path)
         .map(MediaSummary::from)
         .map_err(describe)
 }

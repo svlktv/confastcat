@@ -582,17 +582,22 @@ pub fn spawn_art<T: Send + 'static>(
 
 /// Like [`spawn_art`], at the poster priority: a card's picture, ahead
 /// of every waveform and filmstrip. Large bins keep a worker for playback.
-pub fn spawn_poster<T: Send + 'static>(
+pub fn spawn_poster(
     bulk: bool,
-    work: impl FnOnce() -> T + Send + 'static,
-    then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
+    work: impl FnOnce() -> MediaPoster + Send + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, MediaPoster) + Send + 'static,
 ) {
     let priority = if bulk {
         concat_media::Priority::BulkPoster
     } else {
         concat_media::Priority::Poster
     };
-    spawn_at(priority, work, then);
+    let epoch = project_epoch();
+    concat_host::scheduler().submit(priority, move || {
+        if !stale(Some(epoch)) {
+            deliver_then(Some(epoch), work(), then, |_, _, _| {});
+        }
+    });
 }
 
 /// Like [`spawn_art`], at the waveform priority: after the posters and
@@ -1010,9 +1015,8 @@ pub struct MediaPoster {
     /// A small frame of the footage or the still. A frame rather than an
     /// image: a Slint image cannot cross a thread, and this is made on one.
     pub thumbnail: Option<concat_core::frame::Frame>,
-    /// A still's filmstrip, which is its picture: a strip of one. `None`
-    /// for footage, whose strip is sampled across it by [`media_strip`].
-    pub strip: Option<(concat_core::frame::Frame, u32)>,
+    /// A still's picture is also its entire one-frame filmstrip.
+    pub still: bool,
 }
 
 /// The waveform or the filmstrip of one media item, decoded on a worker.
@@ -1080,9 +1084,7 @@ pub fn media_poster(
         .ok(),
         MediaKind::Audio | MediaKind::Unknown(_) => None,
     };
-    let strip = (kind == MediaKind::Image)
-        .then(|| thumbnail.clone().map(|frame| (frame, 1)))
-        .flatten();
+    let still = kind == MediaKind::Image;
     if thumbnail.is_some() {
         save_media_art_cache(
             &project,
@@ -1096,7 +1098,7 @@ pub fn media_poster(
     MediaPoster {
         id,
         thumbnail,
-        strip,
+        still,
     }
 }
 

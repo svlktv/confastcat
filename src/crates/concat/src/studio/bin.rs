@@ -209,24 +209,7 @@ impl Studio {
                 spawn_poster(
                     plan.bulk(),
                     move || media_poster(id, path, kind, duration, display, project),
-                    |studio, _, _, poster: MediaPoster| {
-                        let key = poster_key(&poster.id);
-                        studio.art_pending.remove(&key);
-                        match poster.thumbnail {
-                            Some(frame) => {
-                                studio
-                                    .media
-                                    .thumbs
-                                    .insert(poster.id.clone(), image_of(&frame));
-                            }
-                            None => {
-                                studio.art_failed.insert(key);
-                            }
-                        }
-                        if let Some((frame, frames)) = poster.strip {
-                            studio.strips.insert(poster.id, Strip::of(&frame, frames));
-                        }
-                    },
+                    Self::poster_landed,
                 );
             }
             if missing.peaks {
@@ -282,6 +265,40 @@ impl Studio {
             peaks: (*kind == model::MediaKind::Audio || (has_audio && prepare_video))
                 && !self.peaks.contains_key(id)
                 && open(&art_key(id, None)),
+        }
+    }
+
+    /// Poster callbacks update the one visible card, not the whole window.
+    fn poster_landed(&mut self, app: &App, models: &Models, poster: MediaPoster) {
+        let key = poster_key(&poster.id);
+        self.art_pending.remove(&key);
+        let Some(media) = doc_view::parse::<MediaId>(&poster.id) else {
+            return;
+        };
+        if !self.committed().media.contains(media) {
+            return;
+        }
+        let Some(frame) = poster.thumbnail else {
+            self.art_failed.insert(key);
+            return;
+        };
+        let image = image_of(&frame);
+        self.media.thumbs.insert(poster.id.clone(), image.clone());
+        self.media
+            .publish_thumbnail(&models.media, &poster.id, &image);
+        if poster.still {
+            self.strips.insert(
+                poster.id,
+                Strip {
+                    image,
+                    frames: 1,
+                    frame_width: frame.width() as i32,
+                    height: frame.height() as i32,
+                },
+            );
+            if self.doc().items.index().using_media(media).next().is_some() {
+                self.publish_lanes(app, models);
+            }
         }
     }
 

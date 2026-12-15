@@ -19,6 +19,7 @@ use concat_doc::model::{self, Media, MediaId, MediaOrigin, Model};
 use concat_host::media::{self, MediaSummary};
 
 use crate::doc_view;
+use slint::{Model as _, VecModel};
 
 use crate::format::{WAVE_FLOOR, wave_path};
 use crate::host::{probe_error, spawn_in_project};
@@ -195,11 +196,11 @@ impl MediaBin {
                 let epoch = crate::host::project_epoch();
                 spawn_in_project(
                     move || {
-                        paths
-                            .iter()
-                            .take_while(|_| crate::host::project_epoch() == epoch)
-                            .map(|path| media::probe(&path.to_string_lossy()))
-                            .collect::<Vec<_>>()
+                        probe_ordered(
+                            paths,
+                            || crate::host::project_epoch() == epoch,
+                            media::probe,
+                        )
                     },
                     |studio, _, _, results| studio.handle(Msg::Media(MediaMsg::Imported(results))),
                 );
@@ -373,6 +374,27 @@ impl MediaBin {
         visible
     }
 
+    /// Apply the decoded image just to the card already published in Slint.
+    pub(crate) fn publish_thumbnail(
+        &self,
+        cards: &VecModel<MediaItemData>,
+        id: &str,
+        image: &slint::Image,
+    ) {
+        let Some(&row_id) = self.rows.get(id) else {
+            return;
+        };
+        for index in 0..cards.row_count() {
+            if let Some(mut row) = cards.row_data(index)
+                && row.id == row_id
+            {
+                row.thumbnail = image.clone();
+                cards.set_row_data(index, row);
+                return;
+            }
+        }
+    }
+
     /// The cards, as Slint shows them.
     pub fn rows(&self, studio: &Studio) -> Vec<MediaItemData> {
         self.visible(studio.committed())
@@ -423,6 +445,23 @@ impl MediaBin {
             })
             .collect()
     }
+}
+
+/// Match the bin's exact path equality and preserve the order of failures.
+fn probe_ordered<T>(
+    paths: Vec<PathBuf>,
+    active: impl Fn() -> bool,
+    mut probe: impl FnMut(&str) -> T,
+) -> Vec<T> {
+    let mut seen = HashSet::with_capacity(paths.len());
+    paths
+        .into_iter()
+        .take_while(|_| active())
+        .filter_map(|path| {
+            let path = path.to_string_lossy();
+            seen.insert(path.to_string()).then(|| probe(&path))
+        })
+        .collect()
 }
 
 /// The document's kind as the card's. A kind a later build wrote shows
@@ -526,6 +565,25 @@ mod tests {
             bin.add(short, name, kind, None);
         }
         bin
+    }
+
+    #[test]
+    fn confastcat_only_probes_distinct_paths_while_project_is_active() {
+        let paths = ["a.mov", "a.mov", "b.heic", "b.heic", "c.mov"]
+            .map(PathBuf::from)
+            .to_vec();
+        let open = std::cell::Cell::new(true);
+        let found = probe_ordered(
+            paths,
+            || open.get(),
+            |path| {
+                if path == "b.heic" {
+                    open.set(false);
+                }
+                path.to_owned()
+            },
+        );
+        assert_eq!(found, ["a.mov", "b.heic"]);
     }
 
     #[test]

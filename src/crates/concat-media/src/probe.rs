@@ -107,6 +107,15 @@ impl MediaInfo {
 
 /// Opens the file and summarises what it found.
 pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo> {
+    probe_inner(path, true)
+}
+
+/// Read metadata for import without copying the container's seek index.
+pub fn probe_summary(path: impl AsRef<Path>) -> Result<MediaInfo> {
+    probe_inner(path, false)
+}
+
+fn probe_inner(path: impl AsRef<Path>, with_index: bool) -> Result<MediaInfo> {
     ffi::init();
     let path = path.as_ref();
     // An SVG is probed as its drawing, and described as itself; see svg.rs.
@@ -119,7 +128,7 @@ pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo> {
 
     let origin = ffi::origin(&input);
     let video = match ffi::picture(&input) {
-        Some(stream) => Some(video_stream(&stream, path, origin)?),
+        Some(stream) => Some(video_stream(&stream, path, origin, with_index)?),
         None => None,
     };
     let audio_streams: Vec<AudioStream> = input
@@ -186,6 +195,7 @@ fn video_stream(
     stream: &ffmpeg::format::stream::Stream<'_>,
     path: &Path,
     origin: Rational,
+    with_index: bool,
 ) -> Result<VideoStream> {
     let parameters = stream.parameters();
     let (width, height) = (parameters.width(), parameters.height());
@@ -234,7 +244,11 @@ fn video_stream(
         cadence: FrameRate::new(cadence),
         color_range: ColorRange::from_ffmpeg(ffmpeg::color::Range::from(range)),
         signal,
-        keyframes: keyframes(stream, origin),
+        keyframes: if with_index {
+            keyframes(stream, origin)
+        } else {
+            Default::default()
+        },
     })
 }
 
