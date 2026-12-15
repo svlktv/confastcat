@@ -1429,6 +1429,9 @@ pub struct Encoder {
     width: u32,
     height: u32,
     written: u64,
+    // Not the picture count for a sparse working copy: its previous
+    // picture can stay on screen for more than one tick.
+    next_pts: i64,
     finished: bool,
     /// Which FFmpeg encoder took the job.
     encoder_name: &'static str,
@@ -1892,6 +1895,7 @@ impl Encoder {
             width,
             height,
             written: 0,
+            next_pts: 0,
             finished: false,
             encoder_name,
             hardware,
@@ -1917,8 +1921,8 @@ impl Encoder {
     }
 
     /// Stamps a frame in the encoder's own pixel format and encodes it.
-    fn encode_converted(&mut self, mut converted: Video) -> Result<()> {
-        converted.set_pts(Some(self.written as i64));
+    fn encode_converted(&mut self, mut converted: Video, tick: i64) -> Result<()> {
+        converted.set_pts(Some(tick));
         // The frame says what its numbers span, the same as the stream
         // does: a hardware encoder reads it off the frame.
         // SAFETY: `converted` is a live frame, its picture filled in; the
@@ -1940,6 +1944,7 @@ impl Encoder {
 
         self.send(Some(&converted))?;
         self.written += 1;
+        self.next_pts = tick.saturating_add(1);
         self.drain()
     }
 
@@ -1999,7 +2004,7 @@ impl Encoder {
             plane(1, u, width / 2);
             plane(2, v, width / 2);
         }
-        self.encode_converted(video)
+        self.encode_converted(video, self.next_pts)
     }
 
     /// Whether the platform's hardware is doing the work rather than the
@@ -2188,8 +2193,22 @@ fn until_ended<S>(
     }
 }
 
-impl FrameSink for Encoder {
-    fn write_frame(&mut self, frame: &Frame) -> Result<()> {
+impl Encoder {
+    /// Writes a frame at an explicit tick of the rate given at creation.
+    /// Ticks must increase. A gap holds the previous picture without
+    /// encoding duplicates. Ordinary writes continue at the following tick;
+    /// [`Self::written`] still counts pictures, not elapsed time.
+    pub fn write_frame_at(&mut self, frame: &Frame, tick: i64) -> Result<()> {
+        if tick < self.next_pts || tick == i64::MAX {
+            return Err(Error::Ffi {
+                operation: "encode",
+                path: self.path.clone(),
+                detail: format!(
+                    "invalid frame tick {tick}, expected at least {}",
+                    self.next_pts
+                ),
+            });
+        }
         if frame.width() != self.width || frame.height() != self.height {
             return Err(Error::FrameSizeMismatch {
                 want_width: self.width,
@@ -2237,7 +2256,13 @@ impl FrameSink for Encoder {
         self.scaler
             .run(&rgba, &mut converted)
             .map_err(|error| ffi::fail("convert", &self.path, error))?;
-        self.encode_converted(converted)
+        self.encode_converted(converted, tick)
+    }
+}
+
+impl FrameSink for Encoder {
+    fn write_frame(&mut self, frame: &Frame) -> Result<()> {
+        self.write_frame_at(frame, self.next_pts)
     }
 
     fn finish(&mut self) -> Result<()> {
@@ -3547,6 +3572,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sparse_pts_do_not_change_the_count_or_advance_on_an_invalid_write() {
+        let path = std::env::temp_dir().join(format!("concat-sparse-{}.mp4", std::process::id()));
+        let rate = FrameRate::THIRTY;
+        let mut encoder = Encoder::create(
+            &path,
+            64,
+            64,
+            rate,
+            &EncodeOptions {
+                codec: VideoCodec::Mpeg4,
+                hardware: false,
+                ..EncodeOptions::default()
+            },
+        )
+        .expect("working codec");
+        let frame = Frame::black(64, 64);
+        encoder.write_frame(&frame).expect("tick 0");
+        assert!(encoder.write_frame_at(&frame, 0).is_err());
+        assert!(encoder.write_frame_at(&Frame::black(32, 32), 90).is_err());
+        encoder.write_frame_at(&frame, 60).expect("tick 60");
+        assert!(encoder.write_frame_at(&frame, 59).is_err());
+        encoder.write_frame(&frame).expect("tick 61");
+        assert_eq!(encoder.written(), 3);
+        encoder.finish().expect("finishes");
+        drop(encoder);
+        let info = crate::probe(&path).expect("probes");
+        let video = info.require_video().expect("video");
+        assert_eq!(
+            &*video.keyframes,
+            &[0, 60, 61].map(|i| rate.time_of_frame(i))
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use concat_core::frame::Signal;
+use concat_core::time::{FrameRate, Rational};
 use concat_media::decode::{DecodeOptions, Decoder, FrameSource};
 use concat_media::{ColorRange, EncodeOptions, Encoder, FrameSink, Priority, RateMode, VideoCodec};
 
@@ -39,9 +40,9 @@ const SHORTEST_LONG_SIDE: u32 = 960;
 
 /// What a proxy is written as, in its name: a copy written to another
 /// recipe is another copy. Bumped when the recipe changes, so the copies
-/// an earlier build wrote - a keyframe every two seconds, before this -
+/// an earlier build wrote by frame count rather than presentation time
 /// are written again and the old ones swept.
-const RECIPE: &str = "intra-1";
+const RECIPE: &str = "intra-2-pts";
 
 /// Whether a `width` by `height` file is worth a proxy: every video with
 /// a picture. The seek a proxy saves costs as much on an HD file as on a
@@ -249,6 +250,30 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     removed
 }
 
+/// The reader indexes pictures on the capture grid, not at the average
+/// number of pictures per second. Take the nearest tick on that grid,
+/// allowing for containers with millisecond timestamps. A clock more
+/// irregular than that is safer read directly than flattened into a
+/// wrong proxy. Compute from each PTS independently, without float drift
+/// or overflowing a Rational on an outlying timestamp.
+fn proxy_tick(at: Option<Rational>, cadence: FrameRate) -> Option<i64> {
+    let at = at?;
+    if at.is_negative() {
+        return None;
+    }
+    let fps = cadence.fps();
+    let units = i128::from(at.numerator()) * i128::from(fps.numerator());
+    let step = i128::from(at.denominator()) * i128::from(fps.denominator());
+    let tick = (units + step / 2) / step;
+    let error = (tick * step - units).abs();
+    if error * 1_000 > i128::from(at.denominator()) * i128::from(fps.numerator())
+        || error * 4 > step
+    {
+        return None;
+    }
+    i64::try_from(tick).ok()
+}
+
 /// Writes the proxy of `source`, read as `range`, at `size` to `target`:
 /// the working codec (see [`VideoCodec::WORKING`]), two threads, in
 /// software, into a temporary name
@@ -265,10 +290,10 @@ pub fn write(
     range: Option<ColorRange>,
 ) -> Result<(), String> {
     let info = concat_media::probe(source).map_err(|error| error.to_string())?;
-    let (rate, signal) = info
+    let (rate, average, signal) = info
         .video
         .as_ref()
-        .map(|video| (video.frame_rate, video.signal))
+        .map(|video| (video.cadence, video.frame_rate, video.signal))
         .ok_or_else(|| "no video stream".to_owned())?;
     let hdr = matches!(signal, Signal::Hlg | Signal::Pq);
     if let Some(folder) = target.parent() {
@@ -284,8 +309,7 @@ pub fn write(
         .threaded(2)
         .in_range(range)
         .deep(hdr);
-    let mut decoder =
-        Decoder::open_proxy(source, &options).map_err(|error| error.to_string())?;
+    let mut decoder = Decoder::open_proxy(source, &options).map_err(|error| error.to_string())?;
     let encoding = EncodeOptions {
         codec: if hdr {
             VideoCodec::Hevc
@@ -316,15 +340,33 @@ pub fn write(
     // length is unknown says nothing until it is done.
     let expected = info
         .duration
-        .map(|duration| duration.as_f64() * rate.fps().as_f64())
+        .map(|duration| duration.as_f64() * average.fps().as_f64())
         .filter(|frames| *frames >= 1.0);
+    // A dense copy needs no timing table. Only remember a new run
+    // when the next picture skips one or more grid ticks.
+    let mut gaps = Vec::new();
+    let mut next = 0;
     let result = (|| {
-        let mut written = 0u64;
         while let Some(frame) = decoder.next_frame().map_err(|error| error.to_string())? {
+            let tick = proxy_tick(decoder.position(), rate)
+                .ok_or_else(|| "no reliable proxy clock; reading the original".to_owned())?;
+            if next == 0 && tick != 0 {
+                return Err("non-zero first proxy timestamp; reading the original".to_owned());
+            }
+            // Only our all-intra encoder has no frame reordering and a
+            // complete seek index against which to check a gap. Do not
+            // assume a hardware encoder preserves sparse timestamps.
+            if tick > next {
+                if encoding.codec != VideoCodec::Mpeg4 {
+                    return Err("unsupported sparse proxy clock; reading the original".to_owned());
+                }
+                gaps.push((encoder.written() as usize, tick));
+            }
             encoder
-                .write_frame(&frame)
+                .write_frame_at(&frame, tick)
                 .map_err(|error| error.to_string())?;
-            written += 1;
+            next = tick + 1;
+            let written = encoder.written();
             // A percent at a time: the lock is shared with the window,
             // which reads it on every publish of the bin.
             if let Some(expected) = expected
@@ -337,8 +379,37 @@ pub fn write(
     })();
     // Windows will not rename or delete a file something still holds open,
     // and a finished encoder keeps its output open until it is dropped.
+    let pictures = encoder.written() as usize;
     drop(encoder);
     drop(decoder);
+    let result = result.and_then(|()| {
+        if pictures == 0 {
+            return Err("no proxy pictures".to_owned());
+        }
+        if gaps.is_empty() {
+            return Ok(());
+        }
+        // Sparse copies only: the MP4 muxer may choose another clock.
+        // Confirm every seek point and the cadence the reader will use
+        // before publishing. No second decode or dense filler frames.
+        let copy = concat_media::probe(&partial).map_err(|error| error.to_string())?;
+        let video = copy.require_video().map_err(|error| error.to_string())?;
+        if video.cadence != rate || video.keyframes.len() != pictures {
+            return Err("proxy cadence changed; reading the original".to_owned());
+        }
+        let mut gaps = gaps.into_iter().peekable();
+        let mut expected = 0;
+        for (index, &at) in video.keyframes.iter().enumerate() {
+            if let Some((_, tick)) = gaps.next_if(|&(start, _)| start == index) {
+                expected = tick;
+            }
+            if proxy_tick(Some(at), rate) != Some(expected) {
+                return Err("proxy seek timestamps changed; reading the original".to_owned());
+            }
+            expected += 1;
+        }
+        Ok(())
+    });
     match result {
         Ok(()) => std::fs::rename(&partial, target)
             .map_err(|error| format!("{}: {error}", target.display())),
@@ -352,6 +423,65 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_ticks_are_absolute_and_reject_unreliable_timestamps() {
+        let rate = FrameRate::THIRTY;
+        assert_eq!(proxy_tick(None, rate), None);
+        assert_eq!(proxy_tick(Some(Rational::new(-1, 30)), rate), None);
+        assert_eq!(proxy_tick(Some(Rational::new(1, 60)), rate), None);
+        assert_eq!(
+            proxy_tick(Some(Rational::new(1_467, 1_000)), rate),
+            Some(44)
+        );
+        assert_eq!(proxy_tick(Some(Rational::from_int(i64::MAX)), rate), None);
+        let ntsc = FrameRate::NTSC_30;
+        let tick = 216_000;
+        assert_eq!(proxy_tick(Some(ntsc.time_of_frame(tick)), ntsc), Some(tick));
+    }
+
+    #[test]
+    fn a_sparse_screen_proxy_keeps_the_pause_in_playback_and_seeks() {
+        use concat_media::{FrameRequest, ReaderPool};
+        let source = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../concat-media/fixtures/vfr-still-screen.mp4"
+        );
+        let dir = std::env::temp_dir().join(format!("concat-proxy-vfr-{}", std::process::id()));
+        let target = path_for(&dir, source, None, false).expect("fixture");
+        let _ = std::fs::remove_file(&target);
+        let result = write(source, &target, (32, 32), None);
+        if VideoCodec::WORKING != VideoCodec::Mpeg4 {
+            assert!(result.is_err());
+            assert!(!target.exists() && !target.with_extension("part.mp4").exists());
+            return;
+        }
+        result.expect("writes a sparse proxy");
+        let copy = concat_media::probe(&target).expect("probes");
+        let video = copy.require_video().expect("video");
+        assert_eq!(video.cadence, FrameRate::THIRTY);
+        assert_eq!(
+            video.keyframes.len(),
+            18,
+            "no encoded duplicates in the gap"
+        );
+        assert_eq!(video.keyframes[9], Rational::from_int(2));
+        // A cold seek inside the hold, across its end and back, then
+        // continuous playback. Compare with the real source, not a mock.
+        for indices in [vec![45, 60, 59, 68, 0], (0..69).collect()] {
+            let pool = ReaderPool::new(64 << 20, 4);
+            pool.adopt_proxy(Path::new(source), target.clone());
+            for index in indices {
+                let request = FrameRequest::new(source, Rational::new(index, 30), 32, 32);
+                let still = pool.frame(&request).expect("source");
+                let moving = pool.frame(&request.from_proxy(true)).expect("proxy");
+                assert_eq!(still.pixels()[0] > 200, index < 60, "source {index}");
+                assert_eq!(moving.pixels()[0] > 200, index < 60, "proxy {index}");
+            }
+            assert_eq!(pool.proxy_of(Path::new(source)), Some(target.clone()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// An HDR file's proxy keeps its signal: HEVC, HLG as the file is,
     /// its grey coming back as the same signal - under a name of its own,
