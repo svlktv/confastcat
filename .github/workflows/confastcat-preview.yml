@@ -1,0 +1,262 @@
+name: confastcat preview • Windows x64 (artifacts only)
+# Branch-local test build, based on confastcat.yml at b6c82e0.
+on:
+  push:
+    branches: [fix/bulk-mov-heic]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: confastcat-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  ORT_VERSION: 1.28.0
+  GGML_NATIVE: "OFF"
+
+jobs:
+  app:
+    if: github.repository == 'svlktv/confastcat' && github.ref == 'refs/heads/fix/bulk-mov-heic'
+    runs-on: windows-2022
+    timeout-minutes: 190
+    strategy:
+      matrix:
+        include:
+          - platform: windows
+            arch: x86_64
+            os: windows-2022
+            target: x86_64-pc-windows-msvc
+            ffmpeg: win64
+            ort: win-x64
+            llvm: win64
+            vc: x64
+            inno: x64compatible
+            wix: x64
+            ggml: variants
+    env:
+      GGML_BACKEND_DL: ${{ matrix.ggml == 'variants' && 'ON' || 'OFF' }}
+      GGML_VULKAN: ${{ matrix.platform == 'windows' && matrix.ggml == 'variants' && 'ON' || 'OFF' }}
+      GGML_CPU_ALL_VARIANTS: ${{ matrix.ggml == 'variants' && 'ON' || 'OFF' }}
+      GGML_AVX2: ${{ matrix.ggml == 'haswell' && 'ON' || 'OFF' }}
+      GGML_FMA: ${{ matrix.ggml == 'haswell' && 'ON' || 'OFF' }}
+      GGML_F16C: ${{ matrix.ggml == 'haswell' && 'ON' || 'OFF' }}
+      GGML_BMI2: ${{ matrix.ggml == 'haswell' && 'ON' || 'OFF' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' src/rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master (v1), 2026-10-09
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' src/Cargo.toml | head -1)
+          revision=$(ls releases/*.md | sort -V | tail -1)
+          revision=$(basename "$revision" .md)
+          [[ "$revision" =~ ^[0-9]+(\.[0-9]+){3}$ && "$revision" == "$version."* ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Concat $version for ${{ matrix.target }}"
+
+      - name: FFmpeg development libraries and LLVM (Windows)
+        if: matrix.platform == 'windows'
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bash = "$env:ProgramFiles\Git\bin\bash.exe"
+          & $bash scripts/ci/fetch.sh "llvm-${{ matrix.llvm }}" llvm.exe
+          if ($LASTEXITCODE -ne 0) { throw "the LLVM download failed" }
+          Start-Process -Wait -FilePath .\llvm.exe -ArgumentList "/S", "/D=C:\llvm"
+          if (-not (Test-Path C:\llvm\bin\libclang.dll)) { throw "LLVM did not install to C:\llvm" }
+          Remove-Item llvm.exe -ErrorAction SilentlyContinue
+          if ("${{ matrix.arch }}" -eq "aarch64") {
+            "CC=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "CXX=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "CXXFLAGS=-EHsc" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          "C:\llvm\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          "LIBCLANG_PATH=C:\llvm\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & $bash scripts/ci/fetch.sh "ffmpeg-${{ matrix.ffmpeg }}" ffmpeg-win.zip
+          if ($LASTEXITCODE -ne 0) { throw "the FFmpeg download failed" }
+          Expand-Archive ffmpeg-win.zip -DestinationPath ffdl
+          $dir = (Get-ChildItem ffdl -Directory | Select-Object -First 1).FullName
+          "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$dir\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Vulkan SDK (Windows)
+        if: matrix.platform == 'windows' && matrix.ggml == 'variants'
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/ci/fetch.sh vulkan-sdk-win64 vulkan-sdk.exe
+          if ($LASTEXITCODE -ne 0) { throw "the Vulkan SDK download failed" }
+          Start-Process -Wait -FilePath .\vulkan-sdk.exe -ArgumentList "--root", "C:\VulkanSDK", "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          if (-not (Test-Path C:\VulkanSDK\Bin\glslc.exe)) { throw "the Vulkan SDK did not install to C:\VulkanSDK" }
+          if (-not (Test-Path C:\VulkanSDK\Lib\vulkan-1.lib)) { throw "the Vulkan SDK has no vulkan-1.lib" }
+          Remove-Item vulkan-sdk.exe -ErrorAction SilentlyContinue
+          "VULKAN_SDK=C:\VulkanSDK" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "C:\VulkanSDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: ONNX Runtime (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/ci/onnxruntime.sh "${{ matrix.ort }}"
+          if ($LASTEXITCODE -ne 0) { throw "the ONNX Runtime download failed" }
+          $dir = "$PWD\onnxruntime-${{ matrix.ort }}-$env:ORT_VERSION"
+          if (-not (Test-Path "$dir\lib\onnxruntime.lib")) { throw "$dir\lib\onnxruntime.lib is not there" }
+          if (-not (Test-Path "$dir\lib\onnxruntime.dll")) { throw "$dir\lib\onnxruntime.dll is not there" }
+          "ORT_LIB_LOCATION=$dir\lib" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ORT_PREFER_DYNAMIC_LINK=1" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ORT_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$dir\lib" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: A short path to target (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force src\target | Out-Null
+          subst T: "$PWD\src\target"
+          if (-not (Test-Path T:\)) { throw "subst did not map T: to src\target" }
+          "CARGO_TARGET_DIR=T:\" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src
+          key: ${{ matrix.target }}
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
+
+      - name: Test frame ownership, seeking and decoder policy
+        shell: pwsh
+        working-directory: src
+        run: |
+          cargo test --locked -p concat-core --lib --target ${{ matrix.target }} -- frame::tests
+          if ($LASTEXITCODE -ne 0) { throw "core frame tests failed" }
+          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} -- sparse_pts_do_not_change_the_count_or_advance_on_an_invalid_write confastcat a_seek_into_a_still_screen_shows_the_picture_held_there the_cache_evicts_least_recently_used_within_budget an_oversized_frame_is_served_but_never_cached a_held_still_is_served_at_any_size_and_replaced_whole jobs_run_in_priority_order
+          if ($LASTEXITCODE -ne 0) { throw "decoder tests failed" }
+      - name: Build
+        timeout-minutes: 100
+        shell: bash
+        working-directory: src
+        run: |
+          set -o pipefail
+          cargo build --locked --profile app -p concat --target ${{ matrix.target }} 2>&1 | tee build.log
+
+      - name: Build log to the summary (failure only)
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f src/build.log ]; then
+            {
+              echo "### Build failed: ${{ matrix.target }}"
+              echo '```'
+              tail -n 150 src/build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Stage (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "Concat-$env:VERSION-windows-${{ matrix.arch }}"
+          $dir = "stage\$name"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item "src\target\${{ matrix.target }}\app\concat.exe" $dir
+          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" $dir
+          Copy-Item "$env:ORT_DIR\lib\*.dll" $dir
+          if ("${{ matrix.ggml }}" -eq "variants") {
+            $built = Get-ChildItem "src\target\${{ matrix.target }}\app\build\whisper-rs-sys-*\out\bin\ggml-cpu-x64.dll" |
+              Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if (-not $built) { throw "whisper-rs-sys installed no ggml-cpu-x64.dll" }
+            Write-Host "whisper's build: $($built.DirectoryName)"
+            Copy-Item "$($built.DirectoryName)\whisper.dll", "$($built.DirectoryName)\ggml*.dll" $dir
+            foreach ($module in "x64", "sandybridge", "haswell") {
+              if (-not (Test-Path "$dir\ggml-cpu-$module.dll")) { throw "ggml-cpu-$module.dll is missing from the build" }
+            }
+            if (-not (Test-Path "$dir\ggml-vulkan.dll")) { throw "ggml-vulkan.dll is missing from the build" }
+          }
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $dir
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\${{ matrix.vc }}\Microsoft.VC14*.CRT" -Directory |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw "no Visual C++ redistributable folder for ${{ matrix.vc }} under $vs" }
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find "VC\Tools\MSVC\**\bin\Host*\*\dumpbin.exe" | Select-Object -First 1
+          foreach ($pass in 1, 2) {
+            foreach ($pe in Get-ChildItem $dir -File -Include *.exe, *.dll -Recurse) {
+              foreach ($line in & $dumpbin /nologo /dependents $pe.FullName) {
+                $dll = $line.Trim()
+                if ($dll -match "\.dll$" -and (Test-Path "$($crt.FullName)\$dll") -and -not (Test-Path "$dir\$dll")) {
+                  Write-Host "$($pe.Name) imports $dll; copying it from $($crt.FullName)"
+                  Copy-Item "$($crt.FullName)\$dll" $dir
+                }
+              }
+            }
+          }
+          Get-ChildItem $dir | Format-Table Name, Length
+
+      - name: Smoke test (Windows)
+        if: matrix.platform == 'windows'
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CONFASTCAT_PREVIEW_TEST_KEYS: "1"
+        run: scripts/ci/smoke-windows.ps1 -Bundle "stage\Concat-$env:VERSION-windows-${{ matrix.arch }}"
+
+      - name: Build confastcat installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "Concat-$env:VERSION-windows-${{ matrix.arch }}"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Installing Inno Setup"
+            choco install innosetup --no-progress -y | Out-Null
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup is not at $iscc" }
+          & $iscc "/DVersion=${{ steps.version.outputs.revision }}" "/DArch=${{ matrix.inno }}" "/DSuffix=${{ matrix.arch }}" `
+            "/DStage=$PWD\stage\$name" "/DOut=$PWD\stage" assets\windows\concat.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with $LASTEXITCODE" }
+
+          $installer = (Resolve-Path 'stage\confastcat-setup.exe').Path
+          $dest = "$env:RUNNER_TEMP\confastcat installed"
+          $check = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=`"$dest`"" -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "setup failed: $($check.ExitCode)" }
+          foreach ($file in 'concat.exe','confastcat.ico','LICENSE','THIRD_PARTY_NOTICES.md','onnxruntime.dll') {
+            if (!(Test-Path "$dest\$file")) { throw "missing installed file $file" }
+          }
+          $check = Start-Process -FilePath "$dest\concat.exe" -ArgumentList '--version' -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "installed app failed to start" }
+          "Source commit: $env:GITHUB_SHA" | Set-Content stage\SOURCE.txt -Encoding ascii
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  confastcat-setup.exe" | Set-Content stage\SHA256SUMS.txt -Encoding ascii
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: confastcat-preview-windows-x64
+          retention-days: 7
+          path: |
+            stage/confastcat-setup.exe
+            stage/SHA256SUMS.txt
+            stage/SOURCE.txt
+          if-no-files-found: error
+          compression-level: 0
