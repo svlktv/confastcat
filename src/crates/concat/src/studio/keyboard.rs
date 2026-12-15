@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 //! The keyboard, and the menu's verbs.
 
-use super::menus::PlayheadSide;
+use super::playhead_trim::PlayheadSide;
 use super::*;
 
 impl Studio {

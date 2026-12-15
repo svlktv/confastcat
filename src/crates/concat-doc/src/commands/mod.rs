@@ -667,6 +667,19 @@ pub enum Command {
         /// clip's start and moves what follows.
         ripple: bool,
     },
+    /// Trim explicit, synchronised clips to one playhead position as one edit.
+    TrimClipsAt {
+        /// The clips to trim, including any aligned detached sound.
+        items: Vec<ItemId>,
+        /// The cut position.
+        at: Tick,
+        /// The edge coming to the playhead.
+        edge: Edge,
+        /// Keep the start of a head trim and close up following material.
+        ripple: bool,
+        /// Hidden or locked lanes that the command must leave alone.
+        protected: Vec<LaneId>,
+    },
     /// `splitClips`: each clip under the playhead cut in two. The head
     /// keeps the id, the transition in and the fade in; the tail is new,
     /// shows the content time on from the cut, and keeps the fade out.
@@ -981,7 +994,7 @@ impl Command {
             Command::SetClipVoice { .. } => "Isolate voice",
             Command::AddCutoutStroke { .. } => "Brush cutout",
             Command::MoveClips { .. } | Command::MoveClipsToNewTrack { .. } => "Move clips",
-            Command::TrimClip { .. } => "Trim clip",
+            Command::TrimClip { .. } | Command::TrimClipsAt { .. } => "Trim clip",
             Command::SplitClips { .. } => "Split clip",
             Command::DuplicateClips { .. } => "Duplicate",
             Command::ReplaceClipMedia { .. } => "Replace file",
@@ -1351,6 +1364,9 @@ impl Ed<'_> {
                 delta,
                 ripple,
             } => self.trim(*item, *edge, *delta, *ripple),
+            C::TrimClipsAt { items, at, edge, ripple, protected } => {
+                self.trim_clips_at(items, *at, *edge, *ripple, protected)
+            }
             C::SplitClips { items, at } => self.split_clips(items, *at),
             C::DuplicateClips { items } => self.duplicate(items),
             C::ReplaceClipMedia {

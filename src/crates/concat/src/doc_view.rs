@@ -896,6 +896,13 @@ pub fn sweep_strays(
     command: concat_doc::commands::Command,
     moved: &[ItemId],
 ) -> concat_doc::commands::Command {
+    sweep_strays_except(document, command, moved, &[])
+}
+
+pub(super) fn sweep_strays_except(
+    document: &concat_doc::Document<Model>, command: concat_doc::commands::Command,
+    moved: &[ItemId], protected: &[LaneId],
+) -> concat_doc::commands::Command {
     use concat_doc::commands::{self, Command};
     let mut draft = document.begin(command.label(), concat_doc::Origin(0));
     if commands::apply(&mut draft, &command).is_err() {
@@ -907,7 +914,8 @@ pub fn sweep_strays(
         stray.extend(
             stranded_transitions(&draft, sequence)
                 .into_iter()
-                .filter(|id| !moved.contains(id)),
+                .filter(|id| !moved.contains(id))
+                .filter(|&id| item(&draft, id).is_some_and(|clip| !protected.contains(&clip.lane))),
         );
     }
     if stray.is_empty() {

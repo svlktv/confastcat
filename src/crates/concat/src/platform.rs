@@ -215,8 +215,8 @@ impl DropHandler {
 }
 
 /// Whether a press at (`x`, `y`), in logical pixels of `window`, lands
-/// away from the text input that has the focus. False when nothing has
-/// it, when what has it is not a text input - a button keeps its focus
+/// away from the text input that has the focus, or no item has focus.
+/// False when a non-text control has it - a button keeps its focus
 /// for the keyboard's sake - and when the press is on the input itself,
 /// give or take a few pixels of its padding, which is where a caret is
 /// placed rather than where a field is left.
@@ -225,7 +225,7 @@ fn press_misses_focused_input(window: &slint::Window, x: f32, y: f32) -> bool {
 
     let focused = WindowInner::from_pub(window).focus_item.borrow().upgrade();
     let Some(item) = focused else {
-        return false;
+        return true;
     };
     if item.downcast::<TextInput>().is_none() {
         return false;
@@ -279,6 +279,18 @@ impl CustomApplicationHandler for DropHandler {
             _ => {}
         }
         match event {
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
+                if event.state == ElementState::Pressed => {
+                // A popup or rebuilt pane can leave no live item to
+                // receive this key. Restore focus before forwarding it,
+                // without moving focus away from an input being edited.
+                use slint::private_unstable_api::re_exports::WindowInner;
+                if slint_window.is_some_and(|window| {
+                    WindowInner::from_pub(window).focus_item.borrow().upgrade().is_none()
+                }) {
+                    (self.on_pressed_away)();
+                }
+            }
             WindowEvent::ScaleFactorChanged { .. } => reapply_ui_scale(std::time::Duration::ZERO),
             WindowEvent::DroppedFile(path) => self.pending.push(path.clone()),
             // Back at the front, after Explorer or the file manager: what a

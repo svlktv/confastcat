@@ -303,8 +303,19 @@ impl Ed<'_> {
         let Some(item) = self.d.items.get(id).cloned() else {
             return Ok(());
         };
+        let move_after = self.trim_edge(id, &item, edge, delta, ripple)?;
+        if ripple {
+            self.ripple(item.lane, item.start + item.len, move_after, true, &[id])?;
+        }
+        Ok(())
+    }
+
+    /// Change the edge and report the length change; the caller ripples once.
+    fn trim_edge(
+        &mut self, id: ItemId, item: &Item, edge: Edge, delta: TickDur, ripple: bool,
+    ) -> Result<TickDur, CommandError> {
         let floor = MIN_LEN.min(item.len).dur();
-        let (low, high) = window_limits(self.d, &item);
+        let (low, high) = window_limits(self.d, item);
         let end = item.start + item.len;
         let window_end = item.offset + item.len;
         let neighbours: Vec<(ItemId, Tick, Tick)> =
@@ -328,15 +339,13 @@ impl Ed<'_> {
                     }
                 }
                 let Some(len) = (item.len.dur() + change).to_len() else {
-                    return Ok(());
+                    return Ok(TickDur::ZERO);
                 };
                 if change == TickDur::ZERO {
-                    return Ok(());
+                    return Ok(TickDur::ZERO);
                 }
                 self.update(id, |item| item.len = len)?;
-                if ripple {
-                    self.ripple(item.lane, end, change, true, &[id])?;
-                }
+                Ok(change)
             }
             Edge::Head => {
                 let mut shift = delta;
@@ -356,10 +365,10 @@ impl Ed<'_> {
                     }
                 }
                 if shift == TickDur::ZERO {
-                    return Ok(());
+                    return Ok(TickDur::ZERO);
                 }
                 let Some(len) = (item.len.dur() - shift).to_len() else {
-                    return Ok(());
+                    return Ok(TickDur::ZERO);
                 };
                 self.update(id, |item| {
                     item.offset += shift;
@@ -368,9 +377,49 @@ impl Ed<'_> {
                         item.start += shift;
                     }
                 })?;
-                if ripple {
-                    self.ripple(item.lane, end, -shift, true, &[id])?;
+                Ok(-shift)
+            }
+        }
+    }
+
+    pub(crate) fn trim_clips_at(
+        &mut self, ids: &[ItemId], at: Tick, edge: Edge, ripple: bool, protected: &[LaneId],
+    ) -> Result<(), CommandError> {
+        let mut cuts = BTreeMap::new();
+        for id in ids.iter().copied().collect::<BTreeSet<_>>() {
+            let item = self.item(id)?;
+            let end = item.start + item.len;
+            if protected.contains(&item.lane)
+                || at <= item.start || at >= end
+                || (edge == Edge::Head && end - at < MIN_LEN.dur())
+                || (edge == Edge::Tail && at - item.start < MIN_LEN.dur())
+                || cuts.contains_key(&item.lane)
+            {
+                return refuse("These clips cannot all be trimmed at the playhead.");
+            }
+            let delta = if edge == Edge::Head { at - item.start } else { at - end };
+            let by = self.trim_edge(id, &item, edge, delta, ripple)?;
+            if by != if edge == Edge::Head { -delta } else { delta } {
+                return refuse("The source clip cannot reach this cut.");
+            }
+            cuts.insert(item.lane, (end, by));
+        }
+        if ripple {
+            for (lane, shift) in cuts.clone() {
+                let sequence = self.sequence_of(lane)?;
+                let siblings = lanes(self.d, sequence);
+                if siblings.first() == Some(&lane)
+                    && self.d.sequences.get(sequence).is_some_and(|s| s.linkage)
+                {
+                    for other in siblings.into_iter().skip(1) {
+                        if !protected.contains(&other) {
+                            cuts.entry(other).or_insert(shift);
+                        }
+                    }
                 }
+            }
+            for (lane, (end, by)) in cuts {
+                self.shift_lane(lane, end, by, ids)?;
             }
         }
         Ok(())

@@ -692,7 +692,7 @@ export component App inherits Window {
                 return reject;
             }
             if (Editor.key-chord(event.text, event.modifiers.shift, event.modifiers.alt,
-                    event.modifiers.control, event.modifiers.meta, root.on-start)) {
+                    event.modifiers.control, event.modifiers.meta, root.on-start, event.repeat)) {
                 return accept;
             }
             return reject;

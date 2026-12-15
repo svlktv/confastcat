@@ -2049,7 +2049,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // dispatching while a row holds the next key. True means the key
     // was used and the scope keeps it; false lets it go on up, to a
     // popup's Escape or to nothing at all.
-    editor.on_key_chord(move |text, shift, alt, control, meta, on_start| {
+    editor.on_key_chord(move |text, shift, alt, control, meta, on_start, repeat| {
         let chord = keymap::chord(text.as_str(), shift, alt, control, meta);
         let mut handled = false;
         Shell::with(|shell, app| {
@@ -2147,6 +2147,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 return;
             }
             handled = true;
+            // One trim per key press, not a series across other clips.
+            if repeat && matches!(action, "delete-left" | "delete-right") {
+                return;
+            }
             match action {
                 // The playhead, straight: these were never menu rows and
                 // their handlers are a seek apiece.

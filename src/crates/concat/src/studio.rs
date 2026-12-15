@@ -83,6 +83,7 @@ mod menus;
 #[cfg(test)]
 mod merge_words_tests;
 mod monitor;
+mod playhead_trim;
 mod placing;
 mod project_files;
 mod publish;
@@ -1207,7 +1208,7 @@ pub struct Studio {
     audition: Option<String>,
     /// Counts every change to the document. What the flattened clip list
     /// below is keyed on, so a frame of an unchanged document reuses it.
-    revision: u64,
+    pub(crate) revision: u64,
     /// The last flattening of the document for the monitor - titles
     /// included - and the revision and output size it was made at. Shared
     /// with the monitor by pointer, so it can keep its plan for as long as
@@ -2001,7 +2002,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::AddCutoutStroke { .. } => "Smart brush stroke",
         Command::MoveClips { .. } => "Move",
         Command::MoveClipsToNewTrack { .. } => "Move to a new lane",
-        Command::TrimClip { .. } => "Trim",
+        Command::TrimClip { .. } | Command::TrimClipsAt { .. } => "Trim",
         Command::SplitClips { .. } => "Split",
         Command::DuplicateClips { .. } => "Duplicate",
         Command::ReplaceClipMedia { .. } => "Replace clip's file",

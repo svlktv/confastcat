@@ -289,7 +289,14 @@ pub fn resolve(prefs: &Preferences, chord: &str) -> Option<&'static str> {
     if !cfg!(target_os = "macos") && chord == "ctrl+y" && !prefs.keybinds.contains_key("redo") {
         return Some("redo");
     }
-    None
+    // Respect a user's Cyrillic bindings first; otherwise these keys
+    // follow the default location of Q/W on the Russian keyboard.
+    let (physical, trim) = match chord {
+        "й" => ("q", "delete-left"),
+        "ц" => ("w", "delete-right"),
+        _ => return None,
+    };
+    (resolve(prefs, physical) == Some(trim)).then_some(trim)
 }
 
 /// Binds `chord` to `id`, taking it from whoever held it: a chord is
@@ -631,6 +638,8 @@ mod tests {
         // Delete Left and Right; E is nobody's.
         assert_eq!(resolve(&prefs, "q"), Some("delete-left"));
         assert_eq!(resolve(&prefs, "w"), Some("delete-right"));
+        assert_eq!(resolve(&prefs, "й"), Some("delete-left"));
+        assert_eq!(resolve(&prefs, "ц"), Some("delete-right"));
         assert_eq!(resolve(&prefs, "e"), None);
         assert_eq!(resolve(&prefs, "ctrl+shift+z"), Some("redo"));
         assert_eq!(resolve(&prefs, "backspace"), Some("delete"));

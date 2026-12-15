@@ -35,7 +35,7 @@ pub enum MonitorMsg {
     Request,
     /// The worker is done: a frame, or why not, and whether it was the
     /// exact frame asked for once a scrub rested.
-    Frame(Result<Picture, String>, FrameSpec, Lane),
+    Frame(Result<Picture, String>, FrameSpec, Lane, u64),
     /// A scrub has rested on a picture that was only the nearest one at
     /// hand: the exact frame is wanted now.
     Refine,
@@ -52,7 +52,7 @@ impl std::fmt::Debug for MonitorMsg {
         match self {
             Self::Request => write!(f, "Request"),
             Self::Refine => write!(f, "Refine"),
-            Self::Frame(result, spec, lane) => write!(
+            Self::Frame(result, spec, lane, _) => write!(
                 f,
                 "Frame({}, {spec:?}, {lane:?})",
                 match result {
@@ -220,20 +220,27 @@ impl MonitorPane {
                     self.request(studio, Lane::Refine);
                 }
             }
-            MonitorMsg::Frame(result, spec, Lane::Refine) => {
+            MonitorMsg::Frame(result, spec, Lane::Refine, revision) => {
                 self.refining = false;
                 // Shown only where the playhead still is: a scrub that went
                 // on meanwhile has a nearer picture up already, of where it
                 // is now.
-                if (spec.time - f64::from(studio.preview_time())).abs() < 1e-6 {
+                if revision == studio.revision
+                    && (spec.time - f64::from(studio.preview_time())).abs() < 1e-6
+                {
                     self.show(result, spec, studio);
                 }
                 if self.wanted && !self.busy {
                     self.request(studio, Lane::Main);
                 }
             }
-            MonitorMsg::Frame(result, spec, Lane::Main) => {
+            MonitorMsg::Frame(result, spec, Lane::Main, revision) => {
                 self.busy = false;
+                if revision != studio.revision {
+                    self.asked = None;
+                    self.request(studio, Lane::Main);
+                    return;
+                }
                 let fps = f64::from(studio.frame_rate());
                 let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
                 if spec.moving && result.is_ok() {
@@ -434,6 +441,7 @@ impl MonitorPane {
             monitor.cancel_prefetch();
         }
         let ticket = monitor.prefetch_ticket();
+        let revision = studio.revision;
         if refine {
             self.refining = true;
         } else {
@@ -479,7 +487,7 @@ impl MonitorPane {
                 frame
             },
             move |studio, _, _, result| {
-                studio.handle(Msg::Monitor(MonitorMsg::Frame(result, spec, lane)));
+                studio.handle(Msg::Monitor(MonitorMsg::Frame(result, spec, lane, revision)));
             },
         );
     }

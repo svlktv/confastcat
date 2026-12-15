@@ -1928,7 +1928,7 @@ export component SettingsDialog inherits Sheet {
             }
             let handled = Editor.key-chord(event.text, event.modifiers.shift,
                 event.modifiers.alt, event.modifiers.control,
-                event.modifiers.meta, root.on-start);
+                event.modifiers.meta, root.on-start, event.repeat);
             if (root.data.capturing == "") {
                 // The key was the one — bound, or Escape declining it —
                 // and the row is no longer listening.
