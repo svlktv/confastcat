@@ -228,12 +228,19 @@ pub fn sweep(project: &Path, keep: &HashSet<PathBuf>) -> usize {
     let writing = writing()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The writer registers its final path but works beside it until rename.
+    // Keep active partials only; leftovers from a crash remain removable.
+    let partials: HashSet<_> = writing
+        .iter()
+        .map(|target| target.with_extension("part.mp4"))
+        .collect();
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|extension| extension == "mp4")
             && !keep.contains(&path)
             && !writing.contains(&path)
+            && !partials.contains(&path)
             && std::fs::remove_file(&path).is_ok()
         {
             removed += 1;
@@ -592,8 +599,9 @@ mod tests {
         let kept = dir.join("1111111111111111.mp4");
         let stale = dir.join("2222222222222222.mp4");
         let busy = dir.join("3333333333333333.mp4");
-        let partial = dir.join("4444444444444444.mp4.part");
-        for file in [&kept, &stale, &busy, &partial] {
+        let partial = busy.with_extension("part.mp4");
+        let abandoned = dir.join("4444444444444444.part.mp4");
+        for file in [&kept, &stale, &busy, &partial, &abandoned] {
             std::fs::write(file, b"x").expect("writes");
         }
         writing()
@@ -601,7 +609,8 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(busy.clone());
         let keep: HashSet<PathBuf> = [kept.clone()].into_iter().collect();
-        assert_eq!(sweep(&scratch, &keep), 1);
+        assert_eq!(sweep(&scratch, &keep), 2);
+        assert!(!abandoned.is_file());
         assert!(kept.is_file() && busy.is_file() && partial.is_file());
         assert!(!stale.is_file());
         writing()
