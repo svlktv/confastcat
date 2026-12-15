@@ -193,6 +193,23 @@ impl Cadence {
 }
 
 impl MonitorPane {
+    // Closing a project cancels queued jobs and suppresses replies from
+    // running ones. Do not wait for a reply that can no longer arrive.
+    fn reset_project(&mut self) {
+        self.rest.stop();
+        self.image = slint::Image::default();
+        self.busy = false;
+        self.wanted = false;
+        self.failed = false;
+        self.refining = false;
+        self.inexact = false;
+        self.moved = None;
+        self.asked = None;
+        self.cadence = Default::default();
+        self.adaptive = Default::default();
+        self.last_view = None;
+    }
+
     /// Applies one message. The studio is the rest of the window; while
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: MonitorMsg, studio: &mut Studio) {
@@ -254,12 +271,7 @@ impl MonitorPane {
                 }
                 self.request(studio, Lane::Main);
             }
-            MonitorMsg::Opened => self.failed = false,
-            MonitorMsg::Closed => {
-                self.image = slint::Image::default();
-                self.last_view = None;
-                self.adaptive = Default::default();
-            }
+            MonitorMsg::Opened | MonitorMsg::Closed => self.reset_project(),
         }
     }
 
@@ -494,6 +506,24 @@ fn missing_source(error: &str, media: &[&Media]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confastcat_new_project_does_not_wait_for_cancelled_frames() {
+        let mut pane = MonitorPane {
+            busy: true,
+            wanted: true,
+            refining: true,
+            inexact: true,
+            failed: true,
+            asked: Some(std::time::Instant::now()),
+            moved: Some((0.5, std::time::Instant::now())),
+            last_view: Some((320, 180, false, false)),
+            ..Default::default()
+        };
+        pane.reset_project();
+        assert!(!pane.busy && !pane.wanted && !pane.refining && !pane.inexact && !pane.failed);
+        assert!(pane.asked.is_none() && pane.moved.is_none() && pane.last_view.is_none());
+    }
 
     fn media(path: &str) -> Media {
         Media {
