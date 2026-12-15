@@ -69,7 +69,7 @@ pub struct Monitor {
     plan: Arc<Mutex<Option<PlanEntry>>>,
     /// The files a coming cut leads into that playback has already sent
     /// to be opened early, so each is opened once and not once a frame.
-    early: Arc<Mutex<Vec<PathBuf>>>,
+    early: Arc<Mutex<Vec<(PathBuf, u64)>>>,
     // confastcat, 2026-12-15. Detached plans may finish out of order.
     serial: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(feature = "gpu")]
@@ -473,21 +473,30 @@ impl Monitor {
             };
             // A file stays sent while a cut ahead or the frames ahead
             // still read it; after that, a later cut into it opens it anew.
-            early.retain(|path| near(path) || far.iter().any(|read| &read.path == path));
+            early.retain(|(path, _)| near(path) || far.iter().any(|read| &read.path == path));
             let fresh: Vec<_> = far
                 .into_iter()
                 .filter(|request| {
-                    !request.still && !near(&request.path) && !early.contains(&request.path)
+                    if request.still || near(&request.path)
+                        || early.iter().any(|(path, _)| path == &request.path)
+                    {
+                        return false;
+                    }
+                    // Keep the original reservation as long as playback
+                    // needs it, but never revive it after a cancel/revisit.
+                    early.push((request.path.clone(), ticket));
+                    true
                 })
                 .collect();
-            early.extend(fresh.iter().map(|request| request.path.clone()));
             if !fresh.is_empty() {
                 let pool = Arc::clone(&self.pool);
                 let pending = Arc::clone(&self.early);
                 crate::scheduler().submit(concat_media::Priority::Filmstrip, move || {
                     for request in &fresh {
                         // A seek can overtake a cut queued behind a filmstrip.
-                        let needed = pending.lock().is_ok_and(|set| set.contains(&request.path));
+                        let needed = pending.lock().is_ok_and(|set| {
+                            set.iter().any(|(path, owner)| *owner == ticket && path == &request.path)
+                        });
                         if needed {
                             let _ = pool.frame(request);
                         }
