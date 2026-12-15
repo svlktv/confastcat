@@ -312,7 +312,12 @@ impl Ed<'_> {
 
     /// Change the edge and report the length change; the caller ripples once.
     fn trim_edge(
-        &mut self, id: ItemId, item: &Item, edge: Edge, delta: TickDur, ripple: bool,
+        &mut self,
+        id: ItemId,
+        item: &Item,
+        edge: Edge,
+        delta: TickDur,
+        ripple: bool,
     ) -> Result<TickDur, CommandError> {
         let floor = MIN_LEN.min(item.len).dur();
         let (low, high) = window_limits(self.d, item);
@@ -383,21 +388,31 @@ impl Ed<'_> {
     }
 
     pub(crate) fn trim_clips_at(
-        &mut self, ids: &[ItemId], at: Tick, edge: Edge, ripple: bool, protected: &[LaneId],
+        &mut self,
+        ids: &[ItemId],
+        at: Tick,
+        edge: Edge,
+        ripple: bool,
+        protected: &[LaneId],
     ) -> Result<(), CommandError> {
         let mut cuts = BTreeMap::new();
         for id in ids.iter().copied().collect::<BTreeSet<_>>() {
             let item = self.item(id)?;
             let end = item.start + item.len;
             if protected.contains(&item.lane)
-                || at <= item.start || at >= end
+                || at <= item.start
+                || at >= end
                 || (edge == Edge::Head && end - at < MIN_LEN.dur())
                 || (edge == Edge::Tail && at - item.start < MIN_LEN.dur())
                 || cuts.contains_key(&item.lane)
             {
                 return refuse("These clips cannot all be trimmed at the playhead.");
             }
-            let delta = if edge == Edge::Head { at - item.start } else { at - end };
+            let delta = if edge == Edge::Head {
+                at - item.start
+            } else {
+                at - end
+            };
             let by = self.trim_edge(id, &item, edge, delta, ripple)?;
             if by != if edge == Edge::Head { -delta } else { delta } {
                 return refuse("The source clip cannot reach this cut.");

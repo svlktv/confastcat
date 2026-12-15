@@ -2464,3 +2464,114 @@ fn labels_are_plain_words() {
         "Split clip"
     );
 }
+
+fn on_track(h: &mut Hist, media: MediaId, lane: LaneId, start: f64) -> ItemId {
+    created(&exec(
+        h,
+        Command::AddClip {
+            media,
+            lane,
+            start: secs(start),
+            ripple: false,
+        },
+    ))
+}
+
+#[test]
+fn playhead_trim_updates_linked_picture_and_sound_once() {
+    for ripple in [false, true] {
+        for edge in [Edge::Head, Edge::Tail] {
+            let mut h = project();
+            let sequence = showing(&h);
+            let main = lanes(&h)[0];
+            let file = add_media(&mut h, video("file", 5.0));
+            let p = on_track(&mut h, file, main, 2.0);
+            let a: ItemId = created(&exec(&mut h, Command::DetachAudio { item: p }));
+            let a_lane = item(&h, a).lane;
+            let next_p = on_track(&mut h, file, main, 7.0);
+            let next_a = on_track(&mut h, file, a_lane, 7.0);
+            let excluded = lanes(&h)[3];
+            let hidden = on_track(&mut h, file, excluded, 7.0);
+            exec(&mut h, Command::SetTimelineLinkage { sequence, on: true });
+            let count = h.undo_len();
+            exec(
+                &mut h,
+                Command::TrimClipsAt {
+                    items: vec![p, a, p],
+                    at: secs(4.0),
+                    edge,
+                    ripple,
+                    protected: vec![excluded],
+                },
+            );
+            assert_eq!(h.undo_len(), count + 1);
+            let (p, a) = (item(&h, p), item(&h, a));
+            assert_eq!((p.start, p.offset, p.len), (a.start, a.offset, a.len));
+            assert_eq!(p.offset, secs(if edge == Edge::Head { 2.0 } else { 0.0 }));
+            assert_eq!(p.len, len(if edge == Edge::Head { 3.0 } else { 2.0 }));
+            assert_eq!(
+                p.start,
+                secs(if edge == Edge::Head && !ripple {
+                    4.0
+                } else {
+                    2.0
+                })
+            );
+            let next = secs(if !ripple {
+                7.0
+            } else if edge == Edge::Head {
+                5.0
+            } else {
+                4.0
+            });
+            assert_eq!(item(&h, next_p).start, next);
+            assert_eq!(item(&h, next_a).start, next);
+            assert_eq!(item(&h, hidden).start, secs(7.0));
+        }
+    }
+}
+
+#[test]
+fn playhead_trim_rolls_back_a_protected_group_and_respects_minimum() {
+    let mut h = project();
+    let file = add_media(&mut h, video("file", 4.0));
+    let p = clip_at(&mut h, file, 0.0);
+    let a: ItemId = created(&exec(&mut h, Command::DetachAudio { item: p }));
+    let track = item(&h, a).lane;
+    let min = concat_doc::commands::MIN_LEN;
+    let count = h.undo_len();
+    for (at, protected) in [
+        (Tick::ZERO, vec![]),
+        (secs(4.0), vec![]),
+        (Tick::new(min.get() - 1), vec![]),
+        (secs(2.0), vec![track]),
+    ] {
+        assert!(
+            try_exec(
+                &mut h,
+                Command::TrimClipsAt {
+                    items: vec![p, a],
+                    at,
+                    edge: Edge::Tail,
+                    ripple: false,
+                    protected
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(h.undo_len(), count);
+        assert_eq!(item(&h, p).len, len(4.0));
+    }
+    exec(
+        &mut h,
+        Command::TrimClipsAt {
+            items: vec![p, a],
+            at: Tick::new(min.get()),
+            edge: Edge::Tail,
+            ripple: false,
+            protected: vec![],
+        },
+    );
+    assert_eq!(item(&h, p).len, min);
+    assert_eq!(item(&h, a).len, min);
+}

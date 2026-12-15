@@ -1364,9 +1364,13 @@ impl Ed<'_> {
                 delta,
                 ripple,
             } => self.trim(*item, *edge, *delta, *ripple),
-            C::TrimClipsAt { items, at, edge, ripple, protected } => {
-                self.trim_clips_at(items, *at, *edge, *ripple, protected)
-            }
+            C::TrimClipsAt {
+                items,
+                at,
+                edge,
+                ripple,
+                protected,
+            } => self.trim_clips_at(items, *at, *edge, *ripple, protected),
             C::SplitClips { items, at } => self.split_clips(items, *at),
             C::DuplicateClips { items } => self.duplicate(items),
             C::ReplaceClipMedia {

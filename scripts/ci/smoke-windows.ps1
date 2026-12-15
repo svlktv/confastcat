@@ -195,6 +195,14 @@ Expect-Ok "concat.exe --version" $exe @("--version") $bare 60
 Say "concat.exe --smoke, with only Windows on the path"
 Expect-Ok "concat.exe --smoke" $exe @("--smoke") $bare 180
 
+# The preview workflow opts in: real key events through Slint, with a
+# short throwaway timeline and no installed user project.
+if ($env:CONFASTCAT_PREVIEW_TEST_KEYS -eq "1") {
+  Say "concat.exe keyboard trim smoke"
+  $keyClip = (Resolve-Path (Join-Path $PSScriptRoot "..\..\src\crates\concat-media\fixtures\picture-starts-late.mov")).Path
+  Expect-Ok "concat.exe keyboard trim smoke" $exe @("--smoke-export", $keyClip) $bare 300 @{ CONFASTCAT_SMOKE_SHORTCUTS = "1" }
+}
+
 # ── 3b. --smoke-export ─────────────────────────────────────────────────
 # A project of a two-second clip from the media fixtures, exported through
 # the Export sheet's own messages; exit 0 once the file is written. A

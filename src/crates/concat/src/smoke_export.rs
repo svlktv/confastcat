@@ -94,6 +94,12 @@ pub(crate) fn drive(clip: PathBuf) -> slint::Timer {
                             Step::Export
                         })
                     }
+                    Step::Export if std::env::var_os("CONFASTCAT_SMOKE_SHORTCUTS").is_some()
+                        && !doc_view::items(studio.doc()).is_empty() => {
+                        drop(studio);
+                        smoke_shortcuts(shell, &app);
+                        return;
+                    }
                     Step::Export => (!doc_view::items(studio.doc()).is_empty()).then(|| {
                         studio.handle(Msg::Export(ExportMsg::Open));
                         studio.handle(Msg::Export(ExportMsg::Start));
@@ -154,6 +160,99 @@ pub(crate) fn drive(clip: PathBuf) -> slint::Timer {
         },
     );
     timer
+}
+
+/// Exercise the compiled app's real Slint event route, with synthetic
+/// logical keys. Native Windows hardware keyboard input is a separate check.
+fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
+    use slint::{ComponentHandle, platform::WindowEvent};
+    let press = |key: &str| {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+    let (id, original) = {
+        let mut state = shell.studio.borrow_mut();
+        let Some((id, clip)) = doc_view::items(state.doc()).into_iter().next() else {
+            fail("keyboard fixture missing");
+        };
+        let len = doc_view::len_secs(clip.len);
+        state.selection.clear();
+        for binding in ["delete-left", "delete-right", "play"] {
+            state.prefs.keybinds.remove(binding);
+        }
+        (id, len)
+    };
+    if original <= 0.3 {
+        fail("keyboard fixture is too short");
+    }
+    let read = || {
+        let state = shell.studio.borrow();
+        let clip = doc_view::item(state.doc(), id).expect("fixture clip");
+        (clip.start, clip.offset, clip.len, state.playing)
+    };
+    let editor = app.global::<crate::ui::Editor>();
+    app.invoke_blur();
+    editor.invoke_seek((original / 3.0) as f32);
+    press(" ");
+    let before = read();
+    if !before.3 {
+        fail("Space did not start playback");
+    }
+    press("й");
+    let left = read();
+    if left.1 <= before.1 || left.2 >= before.2 || !left.3 {
+        fail("Й did not trim the picture while playback continued");
+    }
+    press(" ");
+    let paused = read();
+    if paused.3 {
+        fail("Space did not pause");
+    }
+    editor.invoke_seek((doc_view::secs(left.0) + doc_view::len_secs(left.2) / 2.0) as f32);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: "w".into() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: "w".into() });
+    if read() != paused {
+        fail("holding W trimmed the timeline");
+    }
+    shell
+        .studio
+        .borrow_mut()
+        .prefs
+        .keybinds
+        .insert("delete-right".into(), "x".into());
+    press("ц");
+    press("w");
+    if read() != paused {
+        fail("the old W ignored the custom binding");
+    }
+    press("x");
+    let right = read();
+    if right.2 >= left.2 || right.1 != left.1 {
+        fail("custom shortcut did not trim from the right");
+    }
+    shell
+        .studio
+        .borrow_mut()
+        .prefs
+        .keybinds
+        .remove("delete-right");
+    editor.invoke_seek((doc_view::secs(right.0) + doc_view::len_secs(right.2) / 2.0) as f32);
+    app.invoke_app_menu_selected("settings".into());
+    press("w");
+    if read() != right {
+        fail("W edited the timeline while Settings was open");
+    }
+    app.invoke_settings_closed();
+    press("w");
+    if read().2 >= right.2 {
+        fail("W did not work directly after Settings closed");
+    }
+    log::info!("smoke: keyboard shortcuts and playhead trim passed through the window");
+    crate::leave(0);
 }
 
 /// Ends the run as failed, with the reason in the log.

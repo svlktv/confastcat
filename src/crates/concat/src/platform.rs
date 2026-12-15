@@ -279,14 +279,21 @@ impl CustomApplicationHandler for DropHandler {
             _ => {}
         }
         match event {
-            WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
-                if event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state == ElementState::Pressed => {
                 // A popup or rebuilt pane can leave no live item to
                 // receive this key. Restore focus before forwarding it,
                 // without moving focus away from an input being edited.
                 use slint::private_unstable_api::re_exports::WindowInner;
                 if slint_window.is_some_and(|window| {
-                    WindowInner::from_pub(window).focus_item.borrow().upgrade().is_none()
+                    WindowInner::from_pub(window)
+                        .focus_item
+                        .borrow()
+                        .upgrade()
+                        .is_none()
                 }) {
                     (self.on_pressed_away)();
                 }
