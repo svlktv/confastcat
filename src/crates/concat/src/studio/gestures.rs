@@ -133,6 +133,7 @@ impl Studio {
             lanes: self.lane_heights(),
             started: false,
             lifted: false,
+            magnetic_moves: None,
         };
     }
 
@@ -157,6 +158,7 @@ impl Studio {
             *started = true;
         }
         let mut now_lifted = None;
+
         match &gesture {
             Gesture::Move {
                 primary,
@@ -179,6 +181,64 @@ impl Studio {
                         Some((id, doc_view::item(self.committed(), id)?.clone()))
                     })
                     .collect();
+                let mut rows = nearest_row(lanes, row_top(lanes, anchor.row) + pixels) - anchor.row;
+                let doc = self.committed();
+                let ids: Vec<ItemId> = before.iter().map(|(id, _)| *id).collect();
+                let main = doc_view::picture_lane(doc).filter(|&lane| {
+                    self.prefs.magnetic()
+                        && !self.lane_locked(lane)
+                        && doc_view::lane(doc, lane).is_some_and(|lane| lane.visible)
+                        && !before.is_empty()
+                        && before.iter().all(|(_, item)| {
+                            item.lane == lane
+                                && matches!(doc_view::kind(doc, item), Kind::Video | Kind::Image)
+                        })
+                });
+                let aimed = usize::try_from(anchor.row + rows)
+                    .ok()
+                    .and_then(|row| doc_view::lane_at_row(doc, row));
+                if main.is_some()
+                    && (pixels.abs() < 14.0 || aimed.is_none_or(|lane| self.lane_locked(lane)))
+                {
+                    // A small diagonal shake is still a horizontal drag,
+                    // even with a very short track above the grabbed clip.
+                    rows = 0;
+                }
+                if let Some(main) = main
+                    && rows == 0
+                    && let Some(id) = doc_view::parse::<ItemId>(primary)
+                {
+                    // A horizontal magnetic drag does not use snapping
+                    // targets on other rows or infer any vertical change.
+                    let reach = crate::prefs::MAGNETIC_SNAP_PIXELS[self.prefs.magnetic_snap()]
+                        * self.lanes.seconds_per_pixel;
+                    let moves = magnetic_drag::plan(
+                        doc,
+                        main,
+                        &ids,
+                        id,
+                        doc_view::dur(f64::from(seconds)),
+                        doc_view::dur(f64::from(reach)),
+                        |lane| self.lane_locked(lane),
+                    );
+                    if let Gesture::Move {
+                        magnetic_moves,
+                        lifted,
+                        ..
+                    } = &mut gesture
+                    {
+                        if magnetic_moves.as_deref() != Some(moves.as_slice()) {
+                            let command = Command::MoveClips {
+                                moves: moves.clone(),
+                            };
+                            self.preview_edit(&command);
+                            *magnetic_moves = Some(moves);
+                        }
+                        *lifted = false;
+                    }
+                    self.gesture = gesture;
+                    return;
+                }
                 // Every moving clip's two edges, where the pointer would
                 // put them, and the shift that lands the nearest on a target.
                 let moving: Vec<&str> = origins.iter().map(|origin| origin.clip.as_str()).collect();
@@ -190,7 +250,6 @@ impl Studio {
                     })
                     .collect();
                 let shift = seconds + self.snap_shift(&edges, threshold, &moving);
-                let rows = nearest_row(lanes, row_top(lanes, anchor.row) + pixels) - anchor.row;
                 let count = doc_view::lanes(self.committed()).len() as i32;
                 let starts: Vec<Tick> = before.iter().map(|(_, item)| item.start).collect();
                 let landed_at = shifted_starts(&starts, doc_view::dur(f64::from(shift)));
@@ -198,9 +257,9 @@ impl Studio {
                     .iter()
                     .zip(landed_at)
                     .map(|((id, item), start)| {
-                        let row = (self.row_of_lane(item.lane) + rows).clamp(0, count - 1);
-                        let lane = self
-                            .row_track(row)
+                        let original = doc_view::row_of(doc, item.lane).unwrap_or(0) as i32;
+                        let row = (original + rows).clamp(0, count - 1);
+                        let lane = doc_view::lane_at_row(doc, row as usize)
                             .filter(|lane| !self.lane_locked(*lane))
                             .unwrap_or(item.lane);
                         ClipMove {
@@ -210,7 +269,6 @@ impl Studio {
                         }
                     })
                     .collect();
-                let ids: Vec<ItemId> = before.iter().map(|(id, _)| *id).collect();
                 // One clip pushed into a neighbour rests against it on the
                 // lane under the pointer, and is lifted to the lane above
                 // only once pushed well in. A group keeps its shape and
@@ -323,8 +381,16 @@ impl Studio {
             | Gesture::StageMask { .. }
             | Gesture::Paint { .. } => {}
         }
-        if let (Some(now), Gesture::Move { lifted, .. }) = (now_lifted, &mut gesture) {
-            *lifted = now;
+        if let Gesture::Move {
+            magnetic_moves,
+            lifted,
+            ..
+        } = &mut gesture
+        {
+            *magnetic_moves = None;
+            if let Some(now) = now_lifted {
+                *lifted = now;
+            }
         }
         self.gesture = gesture;
     }
@@ -336,6 +402,19 @@ impl Studio {
             return;
         };
         match gesture {
+            Gesture::Move {
+                magnetic_moves: Some(moves),
+                ..
+            } => {
+                // Commit exactly the same plan the pointer previewed,
+                // including neighbours that were not in the selection.
+                if moved_any(&moves, |id| doc_view::item(&echo, id))
+                    || !moved_any(&moves, |id| doc_view::item(self.committed(), id))
+                {
+                    return;
+                }
+                self.apply(Command::MoveClips { moves });
+            }
             Gesture::Move { origins, .. } => {
                 let moves: Vec<ClipMove> = origins
                     .iter()

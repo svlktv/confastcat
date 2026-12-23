@@ -79,12 +79,13 @@ mod import_policy;
 mod inspector;
 mod keyboard;
 mod keyframes;
+mod magnetic_drag;
 mod menus;
 #[cfg(test)]
 mod merge_words_tests;
 mod monitor;
-mod playhead_trim;
 mod placing;
+mod playhead_trim;
 mod project_files;
 mod publish;
 mod speech;
@@ -515,6 +516,9 @@ pub enum Gesture {
         /// its way, rather than resting against it: it takes a longer pull
         /// back to come down again, so the two never flicker between.
         lifted: bool,
+        /// The exact magnetic preview (which can move unselected
+        /// neighbours and corresponding detached sound), or a plain drag.
+        magnetic_moves: Option<Vec<ClipMove>>,
     },
     Trim {
         clip: String,

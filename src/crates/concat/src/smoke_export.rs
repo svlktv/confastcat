@@ -94,6 +94,12 @@ pub(crate) fn drive(clip: PathBuf) -> slint::Timer {
                             Step::Export
                         })
                     }
+                    Step::Export if std::env::var_os("CONFASTCAT_SMOKE_MAGNETIC").is_some()
+                        && !doc_view::items(studio.doc()).is_empty() => {
+                        drop(studio);
+                        smoke_magnetic(shell, &app);
+                        return;
+                    }
                     Step::Export if std::env::var_os("CONFASTCAT_SMOKE_SHORTCUTS").is_some()
                         && !doc_view::items(studio.doc()).is_empty() => {
                         drop(studio);
@@ -252,6 +258,107 @@ fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
         fail("W did not work directly after Settings closed");
     }
     log::info!("smoke: keyboard shortcuts and playhead trim passed through the window");
+    crate::leave(0);
+}
+
+/// Drive the callbacks belonging to the actual Slint timeline. Pointer
+/// delivery into those callbacks is tested independently in the widget.
+fn smoke_magnetic(shell: &Shell, app: &crate::ui::App) {
+    use concat_doc::commands::Command;
+    use concat_doc::model::ItemId;
+    use slint::{ComponentHandle, Model};
+    let (a, b, lane, span, settings_index) = {
+        let mut state = shell.studio.borrow_mut();
+        let Some((a, first)) = doc_view::items(state.doc()).into_iter().next() else {
+            fail("magnetic fixture has no first video");
+        };
+        let (start, lane, len, media) = (
+            first.start,
+            first.lane,
+            first.len,
+            doc_view::media_id(first).expect("video"),
+        );
+        let b: ItemId = state
+            .apply(Command::AddClip {
+                media,
+                lane,
+                start: start + len + len + len,
+                ripple: false,
+            })
+            .and_then(|id| id.typed())
+            .expect("second fixture clip");
+        state.prefs.set_magnetic(true);
+        state.prefs.magnetic_snap = Some(1);
+        state.lanes.seconds_per_pixel = 0.01;
+        state.selection.clear();
+        (
+            a,
+            b,
+            lane,
+            doc_view::len_secs(len) as f32,
+            state.prefs.magnetic_snap(),
+        )
+    };
+    if span <= 0.3 || settings_index != 1 {
+        fail("invalid magnetic fixture");
+    }
+    shell.studio.borrow().publish(app, &shell.models);
+    let read = |id: ItemId, committed: bool| {
+        let state = shell.studio.borrow();
+        let item = doc_view::item(
+            if committed {
+                state.committed()
+            } else {
+                state.doc()
+            },
+            id,
+        )
+        .expect("fixture video");
+        (item.start, item.start + item.len, item.lane)
+    };
+    let clip_rows = || {
+        (0..shell.models.clips.row_count())
+            .filter_map(|row| shell.models.clips.row_data(row))
+            .map(|r| r.id.to_string())
+            .collect::<Vec<_>>()
+    };
+    let editor = app.global::<crate::ui::Editor>();
+    let original = read(a, true);
+    editor.invoke_clip_pressed(a.to_string().into(), false, -1);
+    editor.invoke_clip_dragged(span * 2.0 - 0.02, 2.0);
+    let snapped = read(a, false);
+    if snapped.1 != read(b, true).0 || snapped.2 != lane || read(a, true) != original {
+        fail("same-row drag did not preview an exact adjacent boundary");
+    }
+    editor.invoke_clip_released();
+    if read(a, true) != snapped {
+        fail("magnetic release differed from the preview");
+    }
+    let before = clip_rows();
+    editor.invoke_clip_pressed(a.to_string().into(), false, -1);
+    editor.invoke_clip_dragged(span * 1.4, 2.0);
+    if read(b, false).1 != read(a, false).0 || read(a, false).2 != lane || clip_rows() != before {
+        fail("reorder did not stay on the main track; or captured Slint index changed");
+    }
+    editor.invoke_clip_released();
+    if read(b, true).1 != read(a, true).0 {
+        fail("reorder was not committed");
+    }
+    app.invoke_app_menu_selected("undo".into());
+    if read(a, true) != snapped {
+        fail("one Undo did not restore the complete reorder");
+    }
+    // A real vertical move still targets the track above.
+    editor.invoke_clip_pressed(a.to_string().into(), false, -1);
+    editor.invoke_clip_dragged(0.0, -180.0);
+    if read(a, false).2 == lane {
+        fail("explicit movement to an upper track stopped working");
+    }
+    editor.invoke_clip_released();
+    if read(a, true).2 == lane {
+        fail("vertical movement was not committed");
+    }
+    log::info!("smoke: magnetic timeline edge snap, reorder, undo, and vertical drag passed");
     crate::leave(0);
 }
 

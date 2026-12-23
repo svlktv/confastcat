@@ -203,6 +203,11 @@ if ($env:CONFASTCAT_PREVIEW_TEST_KEYS -eq "1") {
   Expect-Ok "concat.exe keyboard trim smoke" $exe @("--smoke-export", $keyClip) $bare 300 @{ CONFASTCAT_SMOKE_SHORTCUTS = "1" }
 }
 
+if ($env:CONFASTCAT_PREVIEW_TEST_KEYS -eq "1") {
+  Say "concat.exe magnetic timeline smoke"
+  Expect-Ok "concat.exe magnetic timeline smoke" $exe @("--smoke-export", $keyClip) $bare 300 @{ CONFASTCAT_SMOKE_MAGNETIC = "1" }
+}
+
 # ── 3b. --smoke-export ─────────────────────────────────────────────────
 # A project of a two-second clip from the media fixtures, exported through
 # the Export sheet's own messages; exit 0 once the file is written. A

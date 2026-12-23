@@ -2479,6 +2479,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_settings_magnetic_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::MagneticChanged(on)));
     }));
+    app.on_settings_magnetic_snap_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(SettingsMsg::MagneticSnapChanged(index)));
+    }));
     app.on_settings_download_source_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Settings(SettingsMsg::DownloadSourceChanged(index)));
     }));

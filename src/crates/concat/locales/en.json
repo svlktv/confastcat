@@ -730,6 +730,8 @@
   "settings.logLevelHint": "What the log records. Normal is enough for most reports; Debug or Everything when a report asks for it, and the file grows faster. CONCAT_LOG in the environment overrides this for one run.",
   "settings.logNormal": "Normal",
   "settings.logWarnings": "Warnings",
+  "settings.magneticSnapDistance": "Magnetic snap distance",
+  "settings.magneticSnapDistanceHint": "How close a clip must come to a neighbour to snap to its edge. Applies on the main picture track when the magnetic timeline is on.",
   "settings.mbOfMb": "{0} MB of {1} MB",
   "settings.mint": "Mint",
   "settings.mirrorOwn": "A mirror of your own",

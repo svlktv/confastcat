@@ -77,6 +77,7 @@ pub enum SettingsMsg {
     GpuChanged(bool),
     /// The magnetic timeline switch; the tray's button is the same fact.
     MagneticChanged(bool),
+    MagneticSnapChanged(i32),
     DownloadSourceChanged(i32),
     DownloadBaseEdited(String),
     ServerEnabledChanged(bool),
@@ -490,6 +491,14 @@ impl SettingsPane {
                 log::info!("settings: Magnetic timeline {}", on_off(on));
                 studio.prefs.set_magnetic(on);
                 studio.prefs.save(&studio.host.dirs);
+            }
+            SettingsMsg::MagneticSnapChanged(index) => {
+                if let Ok(index) = usize::try_from(index)
+                    && index < crate::prefs::MAGNETIC_SNAP_PIXELS.len()
+                {
+                    studio.prefs.magnetic_snap = Some(index);
+                    studio.prefs.save(&studio.host.dirs);
+                }
             }
             SettingsMsg::DownloadSourceChanged(index) => {
                 let index = (index.max(0) as usize).min(SourcePreference::ALL.len() - 1);
@@ -1283,6 +1292,7 @@ impl SettingsPane {
             gpu: !studio.prefs.draws_in_software(),
             gpu_switchable: cfg!(any(windows, target_os = "linux", target_os = "macos")),
             magnetic: studio.prefs.magnetic(),
+            magnetic_snap: studio.prefs.magnetic_snap() as i32,
             download_source: self.download_source as i32,
             download_base: self.download_base.as_str().into(),
             server_enabled: studio.prefs.server.enabled,

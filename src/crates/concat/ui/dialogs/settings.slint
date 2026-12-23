@@ -94,6 +94,7 @@ export struct SettingsData {
     gpu-switchable: bool,
     /// the magnetic timeline: deleting and trimming close the gap
     magnetic: bool,
+    magnetic-snap: int,
     /// where model downloads look first: automatic, Concat's mirror,
     /// hf-mirror.com, the original source, a custom URL
     download-source: int,
@@ -702,6 +703,7 @@ export component SettingsDialog inherits Sheet {
     callback remember-layout-changed(on: bool);
     callback gpu-changed(on: bool);
     callback magnetic-changed(on: bool);
+    callback magnetic-snap-changed(index: int);
     callback download-source-changed(index: int);
     callback download-base-edited(text: string);
     callback server-enabled-changed(on: bool);
@@ -1011,6 +1013,17 @@ export component SettingsDialog inherits Sheet {
                     on: root.data.magnetic;
                     open: false;
                     switched(on) => { root.magnetic-changed(on); }
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.magneticSnapDistance");
+                    hint: I18n.t("settings.magneticSnapDistanceHint");
+                    choices: ["4 px", "8 px", "16 px", "24 px"];
+                    choice: root.data.magnetic-snap;
+                    choice-enabled: root.data.magnetic;
+                    chose(index) => { root.magnetic-snap-changed(index); }
+                    open: false;
                 }
 
                 // On, a click anywhere in the timeline sends the playhead

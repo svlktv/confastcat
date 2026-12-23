@@ -294,59 +294,71 @@ impl Studio {
             .is_some()
             .then(|| self.transition_selected.clone())
             .flatten();
-        sync(
-            &models.clips,
-            self.clips()
-                .into_iter()
-                .filter(|(_, clip)| {
-                    crate::panes::timeline::TimelinePane::shows(
+        let held: HashMap<_, _> = if matches!(self.gesture, Gesture::Move { .. }) {
+            (0..models.clips.row_count())
+                .filter_map(|row| Some((models.clips.row_data(row)?.id.to_string(), row)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let mut clips: Vec<ClipData> = self
+            .clips()
+            .into_iter()
+            .filter(|(id, clip)| {
+                held.contains_key(id)
+                    || crate::panes::timeline::TimelinePane::shows(
                         span,
                         doc_view::start_s(clip) as f32,
                         doc_view::len_s(clip) as f32,
                     )
-                })
-                .map(|(id, clip)| {
-                    let kind = self.kind(clip);
-                    let wave = if matches!(kind, Kind::Audio | Kind::Video) {
-                        self.wave(clip)
-                    } else {
-                        Default::default()
-                    };
-                    let marks = self.beat_marks(clip);
-                    ClipData {
-                        id: id.as_str().into(),
-                        name: clip.name.as_str().into(),
-                        kind: kind_of(doc, clip),
-                        row: self.row_of_lane(clip.lane),
-                        start: doc_view::start_s(clip) as f32,
-                        duration: doc_view::len_s(clip) as f32,
-                        selected: self.selection.contains(&id),
-                        transition_selected: picked.as_deref() == Some(id.as_str()),
-                        fx: doc_view::chain(&clip.effects)
-                            .iter()
-                            .any(|effect| effect.enabled),
-                        transition_duration: clip
-                            .cut_in
-                            .as_ref()
-                            .map_or(0.0, |cut| doc_view::len_secs(cut.len) as f32),
-                        fade_in: doc_view::dur_secs(clip.sound.fade_in) as f32,
-                        fade_out: doc_view::dur_secs(clip.sound.fade_out) as f32,
-                        volume: clip.sound.volume.value as f32,
-                        text_body: doc_view::title(clip)
-                            .map(|text| text.content.as_str())
-                            .unwrap_or_default()
-                            .into(),
-                        wave: wave.0,
-                        wave_from: wave.1,
-                        wave_span: wave.2,
-                        beats: marks.0,
-                        bars: marks.1,
-                        has_audio: self.clip_has_sound(clip),
-                        strip: self.strip_of(clip),
-                    }
-                })
-                .collect(),
-        );
+            })
+            .map(|(id, clip)| {
+                let kind = self.kind(clip);
+                let wave = if matches!(kind, Kind::Audio | Kind::Video) {
+                    self.wave(clip)
+                } else {
+                    Default::default()
+                };
+                let marks = self.beat_marks(clip);
+                ClipData {
+                    id: id.as_str().into(),
+                    name: clip.name.as_str().into(),
+                    kind: kind_of(doc, clip),
+                    row: self.row_of_lane(clip.lane),
+                    start: doc_view::start_s(clip) as f32,
+                    duration: doc_view::len_s(clip) as f32,
+                    selected: self.selection.contains(&id),
+                    transition_selected: picked.as_deref() == Some(id.as_str()),
+                    fx: doc_view::chain(&clip.effects)
+                        .iter()
+                        .any(|effect| effect.enabled),
+                    transition_duration: clip
+                        .cut_in
+                        .as_ref()
+                        .map_or(0.0, |cut| doc_view::len_secs(cut.len) as f32),
+                    fade_in: doc_view::dur_secs(clip.sound.fade_in) as f32,
+                    fade_out: doc_view::dur_secs(clip.sound.fade_out) as f32,
+                    volume: clip.sound.volume.value as f32,
+                    text_body: doc_view::title(clip)
+                        .map(|text| text.content.as_str())
+                        .unwrap_or_default()
+                        .into(),
+                    wave: wave.0,
+                    wave_from: wave.1,
+                    wave_span: wave.2,
+                    beats: marks.0,
+                    bars: marks.1,
+                    has_audio: self.clip_has_sound(clip),
+                    strip: self.strip_of(clip),
+                }
+            })
+            .collect();
+        if !held.is_empty() {
+            // TouchArea holds the pointer on its repeater index, not its
+            // model id. Keep that index stable until the gesture ends.
+            clips.sort_by_key(|clip| held.get(clip.id.as_str()).copied().unwrap_or(usize::MAX));
+        }
+        sync(&models.clips, clips);
 
         // What is under the playhead. The topmost picture wins, the way the
         // compositor stacks them: the lanes come bottom first, so the last

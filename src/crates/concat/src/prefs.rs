@@ -426,6 +426,8 @@ pub struct Preferences {
     /// a gap is sometimes the point; ⇧⌫ ripples either way.
     /// https://github.com/jub0t/Concat/issues/106
     pub magnetic: bool,
+    /// The magnetic picture track's edge capture preset.
+    pub magnetic_snap: Option<usize>,
     /// Trim follow: while a clip's edge is dragged, the playhead rides the
     /// edge, so the monitor shows the exact frame the cut lands on. Off by
     /// default; the tray's button beside the hand turns it on.
@@ -671,6 +673,9 @@ impl Default for ServerPrefs {
     }
 }
 
+/// Selectable radii (logical pixels) of the magnetic picture track.
+pub const MAGNETIC_SNAP_PIXELS: [f32; 4] = [4.0, 8.0, 16.0, 24.0];
+
 /// Where the window's server listens unless told otherwise: loopback, on
 /// the port `concat-cli serve` uses too.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
@@ -686,6 +691,13 @@ impl Preferences {
     /// Whether the magnet is on.
     pub fn magnetic(&self) -> bool {
         self.magnetic
+    }
+
+    /// The magnetic picture track's edge capture preset (8 px by default).
+    pub fn magnetic_snap(&self) -> usize {
+        self.magnetic_snap
+            .filter(|&index| index < MAGNETIC_SNAP_PIXELS.len())
+            .unwrap_or(1)
     }
 
     /// Whether a launch opens on the last session's layout.
