@@ -1791,11 +1791,22 @@ export component SettingsDialog inherits Sheet {
                     first: true;
                     title: I18n.t("settings.about");
 
-                    Text {
-                        text: I18n.t1("settings.concat", "\{root.data.version}");
-                        color: Theme.fg;
-                        font-size: Theme.fs-lg;
-                        font-weight: Theme.weight-title;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Image {
+                            width: 36px;
+                            height: 36px;
+                            source: @image-url("../../../../../assets/icons/confastcat.png");
+                            image-fit: contain;
+                        }
+                        Text {
+                            text: I18n.t1("settings.concat", "\{root.data.version}");
+                            color: Theme.fg;
+                            font-size: Theme.fs-lg;
+                            font-weight: Theme.weight-title;
+                            vertical-alignment: center;
+                        }
                     }
                 }
 

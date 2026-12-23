@@ -1664,19 +1664,7 @@ global Links {
     out property <[HomeLink]> desk: [docs, keys, code, chat, report];
 }
 
-// A soft light of colour behind the news card: a radial fade from `tint`
-// to nothing, sized and placed by its parent, so several overlap into one
-// glow the way paint runs together.
-component Glow inherits Rectangle {
-    in property <color> tint;
-    border-radius: self.width / 2;
-    background: @radial-gradient(circle, root.tint 0%, root.tint.with-alpha(0.55) 34%, root.tint.with-alpha(0) 70%);
-}
-
-// Concat's home on the web, as a card of warm light: orange running into
-// rose, magenta and a deep violet, with the line in large white type over
-// it. Its own colours in either theme - it is a picture, not a surface -
-// and a press opens the site.
+// The fork's release page. Flat graphite and the lime brand ink stay quiet beside projects.
 component NewsCard inherits Pressable {
     in property <string> title;
     in property <string> note;
@@ -1688,15 +1676,8 @@ component NewsCard inherits Pressable {
 
     label: root.title;
     radius: root.small ? 14px : root.compact ? 22px : 28px;
-    background: #e5475f;
+    background: #202320;
     clip: true;
-
-    Glow { x: -root.width * 0.55; y: root.height * 0.05; width: root.width * 1.25; height: self.width; tint: #f8b640; }
-    Glow { x: root.width * 0.35; y: -root.height * 0.9; width: root.width * 1.0; height: self.width; tint: #f06a3c; }
-    Glow { x: root.width * 0.25; y: root.height * 0.05; width: root.width * 0.95; height: self.width; tint: #e43fd6; }
-    Glow { x: root.width * 0.5; y: root.height * 0.25; width: root.width * 1.0; height: self.width; tint: #4a12d9; }
-    Glow { x: root.width * 0.72; y: root.height * 0.55; width: root.width * 0.7; height: self.width; tint: #3a0bc2; }
-    Glow { x: -root.width * 0.3; y: root.height * 0.72; width: root.width * 0.55; height: self.width; tint: #5c0f3c; }
 
     // A wash of light under the pointer, the card's own hover.
     Rectangle {
@@ -1711,7 +1692,7 @@ component NewsCard inherits Pressable {
 
         Text {
             text: root.title;
-            color: #ffffff;
+            color: #d8fa46;
             font-size: root.small ? 19px : root.compact ? 24px : 31px;
             font-weight: 500;
             letter-spacing: root.small ? -0.3px : -0.6px;
@@ -1737,7 +1718,7 @@ component NewsCard inherits Pressable {
                     glyph: Glyph.arrow-up-right;
                     size: 14px;
                     weight: 2.2;
-                    tint: #ffffff;
+                    tint: #d8fa46;
                 }
             }
         }

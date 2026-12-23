@@ -1,4 +1,4 @@
-name: confastcat preview • Windows x64 (artifacts only)
+name: Confastcat preview • Windows x64 (artifacts only)
 # Branch-local test build, based on confastcat.yml at b6c82e0.
 on:
   push:
@@ -65,7 +65,7 @@ jobs:
           [[ "$revision" =~ ^[0-9]+(\.[0-9]+){3}$ && "$revision" == "$version."* ]]
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building Concat $version for ${{ matrix.target }}"
+          echo "Building Confastcat $version for ${{ matrix.target }}"
 
       - name: FFmpeg development libraries and LLVM (Windows)
         if: matrix.platform == 'windows'
@@ -175,7 +175,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          $name = "Concat-$env:VERSION-windows-${{ matrix.arch }}"
+          $name = "Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
           $dir = "stage\$name"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item "src\target\${{ matrix.target }}\app\concat.exe" $dir
@@ -218,7 +218,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           CONFASTCAT_PREVIEW_TEST_KEYS: "1"
-        run: scripts/ci/smoke-windows.ps1 -Bundle "stage\Concat-$env:VERSION-windows-${{ matrix.arch }}"
+        run: scripts/ci/smoke-windows.ps1 -Bundle "stage\Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
 
       - name: Build confastcat installer
         shell: pwsh
@@ -226,7 +226,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $name = "Concat-$env:VERSION-windows-${{ matrix.arch }}"
+          $name = "Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             Write-Host "Installing Inno Setup"

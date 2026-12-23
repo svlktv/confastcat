@@ -210,9 +210,18 @@ export component TitleBar inherits Rectangle {
         padding-right: root.own-buttons ? 0px : 8px;
         spacing: 2px;
 
-        // No mark and no wordmark: the strip opens on the menus. A window
-        // does not need to say whose it is on every frame, and the launch
-        // screen's heading already carries the name where it means something.
+        // One small mark, no repeated wordmark; never an extra click target
+        // in the draggable strip. Menu anchors still use their actual position.
+        VerticalLayout {
+            width: 26px;
+            alignment: center;
+            Image {
+                width: 20px;
+                height: 20px;
+                image-fit: contain;
+                source: @image-url("../../../../assets/icons/confastcat.png");
+            }
+        }
 
         // Each label reports its own position rather than a fixed one: they
         // are sized from their text, so where "View" starts depends on how

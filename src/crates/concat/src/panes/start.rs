@@ -94,13 +94,10 @@ pub fn shown<'a>(
     shown
 }
 
-/// The official site, which the guides and the developer docs are pages of:
-/// the same site as [`HOME`], under its own paths.
+/// The upstream documentation (which describes the shared editing engine).
 const SITE: &str = "https://concatapp.com";
-/// Concat's home on the web: its library and its forum.
-const HOME: &str = "https://concatapp.com/";
 /// The repository: the code, the issues, the releases.
-pub const REPOSITORY: &str = "https://github.com/jub0t/Concat";
+pub const REPOSITORY: &str = "https://github.com/svlktv/confastcat";
 
 /// Where each of the launch screen's links goes, by the name the screen
 /// sends. One table, so a moved page is one line here. Every address is a
@@ -112,13 +109,10 @@ pub fn link(name: &str) -> Option<String> {
         "guides" => format!("{SITE}/guides/"),
         "report" => format!("{SITE}/guides/report-a-problem/"),
         "github" => REPOSITORY.to_owned(),
-        // The gradient card: Concat's home on the web.
-        "website" => HOME.to_owned(),
+        // The launcher card belongs to the fork. Branch previews need no release tag.
+        "website" | "release-notes" => format!("{REPOSITORY}/releases"),
         // The invite the README carries.
         "discord" => "https://discord.gg/DVuPfpXfqP".to_owned(),
-        // The notes for the release this build is, under the tag the
-        // release workflow pushes.
-        "release-notes" => format!("{REPOSITORY}/releases/tag/v{}", env!("CARGO_PKG_VERSION")),
         _ => return None,
     })
 }
@@ -185,13 +179,23 @@ fn default_location() -> String {
     location_on(dirs::desktop_dir(), home_folder)
 }
 
-/// Where a new project goes: a Concat folder on the desktop. The desktop
+/// Where a new project goes: the fork's folder on the desktop, or its existing legacy folder. The desktop
 /// the system names, not `~/Desktop`: on Windows OneDrive often moves it,
 /// and on Linux it is called what the desktop's language calls it.
 fn location_on(desktop: Option<PathBuf>, home: impl Fn(&str) -> String) -> String {
-    desktop
-        .map(|desktop| desktop.join("Concat").to_string_lossy().into_owned())
-        .unwrap_or_else(|| home("Desktop/Concat"))
+    let desktop = desktop.unwrap_or_else(|| PathBuf::from(home("Desktop")));
+    if desktop.as_os_str().is_empty() {
+        return String::new();
+    }
+    // Keep an existing user's working folder. Fresh installations get the fork's name.
+    let branded = desktop.join("Confastcat");
+    let legacy = desktop.join("Concat");
+    let chosen = if !branded.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        branded
+    };
+    chosen.to_string_lossy().into_owned()
 }
 
 /// What an unnamed project is called, in the interface's language: the name
@@ -602,9 +606,24 @@ mod tests {
         let home = |name: &str| format!("/home/{name}");
         assert_eq!(
             PathBuf::from(location_on(Some(PathBuf::from("/desk")), home)),
-            Path::new("/desk").join("Concat")
+            Path::new("/desk").join("Confastcat")
         );
-        assert_eq!(location_on(None, home), "/home/Desktop/Concat");
+        assert_eq!(location_on(None, home), "/home/Desktop/Confastcat");
+    }
+
+    /// An upgrade must not abandon the project folder already in use.
+    #[test]
+    fn legacy_project_location_is_preserved() {
+        let directory = std::env::temp_dir().join(format!(
+            "confastcat-project-home-{}", std::process::id()
+        ));
+        std::fs::create_dir_all(directory.join("Concat")).unwrap();
+        let location = || PathBuf::from(location_on(Some(directory.to_owned()), |_| unreachable!()));
+        assert_eq!(location(), directory.join("Concat"));
+        std::fs::create_dir(directory.join("Confastcat")).unwrap();
+        assert_eq!(location(), directory.join("Confastcat"));
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(location_on(None, |_| String::new()), "");
     }
 
     /// The next untitled name skips every folder already there, and starts
@@ -688,7 +707,7 @@ mod tests {
         }
         assert_eq!(
             link("release-notes").unwrap(),
-            format!("{REPOSITORY}/releases/tag/v{}", env!("CARGO_PKG_VERSION"))
+            format!("{REPOSITORY}/releases")
         );
         assert_eq!(link("nowhere"), None);
     }

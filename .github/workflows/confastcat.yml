@@ -1,4 +1,4 @@
-name: confastcat Windows x64
+name: Confastcat Windows x64
 # Derived from jub0t/Concat v0.2.14 build-app.yml, 2026-12-14.
 on:
   workflow_dispatch:
@@ -69,7 +69,7 @@ jobs:
           [[ "$revision" =~ ^[0-9]+(\.[0-9]+){3}$ && "$revision" == "$version."* ]]
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building Concat $version for ${{ matrix.target }}"
+          echo "Building Confastcat $version for ${{ matrix.target }}"
 
       - name: FFmpeg development libraries and LLVM (Windows)
         if: matrix.platform == 'windows'
@@ -179,7 +179,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          $name = "Concat-$env:VERSION-windows-${{ matrix.arch }}"
+          $name = "Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
           $dir = "stage\$name"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item "src\target\${{ matrix.target }}\app\concat.exe" $dir
@@ -221,7 +221,7 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: scripts/ci/smoke-windows.ps1 -Bundle "stage\Concat-$env:VERSION-windows-${{ matrix.arch }}"
+        run: scripts/ci/smoke-windows.ps1 -Bundle "stage\Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
 
       - name: Build confastcat installer
         shell: pwsh
@@ -229,7 +229,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $name = "Concat-$env:VERSION-windows-${{ matrix.arch }}"
+          $name = "Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             Write-Host "Installing Inno Setup"
@@ -287,4 +287,4 @@ jobs:
           test -s "$notes"
           gh release create "confastcat-$version" confastcat-setup.exe SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "confastcat $version · Windows x64" --notes-file "$notes"
+            --title "Confastcat $version · Windows x64" --notes-file "$notes"

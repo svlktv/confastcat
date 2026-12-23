@@ -19,22 +19,25 @@
 ; One id for the life of the product, so an install over an older one is
 ; an upgrade and not a second copy.
 AppId={{E7B3AC1A-B7C2-402E-A74F-0474E713ACD1}
-AppName=confastcat
+AppName=Confastcat
 AppVersion={#Version}
-AppVerName=confastcat {#Version}
+VersionInfoVersion={#Version}
+VersionInfoProductName=Confastcat
+VersionInfoDescription=Confastcat
+AppVerName=Confastcat {#Version}
 AppPublisher=svlktv (unofficial fork of Concat)
 AppPublisherURL=https://github.com/svlktv/confastcat
 AppSupportURL=https://github.com/svlktv/confastcat/releases
 AppUpdatesURL=https://github.com/svlktv/confastcat/releases
 DefaultDirName={autopf}\confastcat
-DefaultGroupName=confastcat
+DefaultGroupName=Confastcat
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir={#Out}
 OutputBaseFilename=confastcat-setup
 SetupIconFile=..\icons\confastcat.ico
 UninstallDisplayIcon={app}\confastcat.ico
-UninstallDisplayName=confastcat
+UninstallDisplayName=Confastcat
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -95,11 +98,11 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs crea
 Source: "..\icons\confastcat.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\confastcat"; Filename: "{app}\concat.exe"; IconFilename: "{app}\confastcat.ico"
+Name: "{autoprograms}\Confastcat"; Filename: "{app}\concat.exe"; IconFilename: "{app}\confastcat.ico"
 ; The way in when a graphics driver draws the window as coloured squares:
 ; it turns off Settings > General > Draw on the GPU, which that window hides.
-Name: "{autoprograms}\confastcat (safe graphics)"; Filename: "{app}\concat.exe"; Parameters: "--software"; IconFilename: "{app}\confastcat.ico"
-Name: "{autodesktop}\confastcat"; Filename: "{app}\concat.exe"; IconFilename: "{app}\confastcat.ico"; Tasks: desktopicon
+Name: "{autoprograms}\Confastcat (safe graphics)"; Filename: "{app}\concat.exe"; Parameters: "--software"; IconFilename: "{app}\confastcat.ico"
+Name: "{autodesktop}\Confastcat"; Filename: "{app}\concat.exe"; IconFilename: "{app}\confastcat.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\concat.exe"; Description: "{cm:LaunchProgram,confastcat}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\concat.exe"; Description: "{cm:LaunchProgram,Confastcat}"; Flags: nowait postinstall skipifsilent

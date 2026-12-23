@@ -74,6 +74,7 @@ BUILT_IN_ENTRY = re.compile(r'\(\s*"([^"]+)",\s*include_str!\("\.\./locales/([^"
 # things.
 SAME_KEYS = {
     "settings.concat",
+    "start.onTheWeb",
     "controls.hertz",
     "controls.kelvin",
     "export.cbr",
