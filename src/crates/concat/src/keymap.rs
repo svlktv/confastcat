@@ -257,6 +257,50 @@ pub fn label(prefs: &Preferences, id: &str) -> String {
     bound(prefs, id).map(display).unwrap_or_default()
 }
 
+/// Settings lists the keys that work now, including the Russian-layout
+/// spelling only while it still resolves to this trim.
+pub fn shortcut_label(prefs: &Preferences, id: &str) -> String {
+    let Some(key) = bound(prefs, id) else {
+        return String::new();
+    };
+    let shown = display(key);
+    let alternative = match (id, key) {
+        ("delete-left", "q") => "й",
+        ("delete-right", "w") => "ц",
+        _ => return shown,
+    };
+    if resolve(prefs, alternative) != Some(id) {
+        return shown;
+    }
+    format!("{shown} / {}", display(alternative))
+}
+
+/// Which default trim chord a physical key should deliver when its
+/// logical character is different or missing. A different logical shortcut
+/// already bound in Settings wins; disabling or rebinding a trim also
+/// disables its old physical key.
+#[cfg(any(windows, test))]
+pub fn physical_trim(
+    prefs: &Preferences,
+    key: &str,
+    logical: Option<&str>,
+) -> Option<&'static str> {
+    let (key, trim) = match key {
+        "q" => ("q", "delete-left"),
+        "w" => ("w", "delete-right"),
+        _ => return None,
+    };
+    if resolve(prefs, key) != Some(trim)
+        || logical
+            .and_then(|text| chord(text, false, false, false, false))
+            .and_then(|chord| resolve(prefs, &chord))
+            .is_some_and(|action| action != trim)
+    {
+        return None;
+    }
+    Some(key)
+}
+
 /// Whether `chord` is what `action` currently answers to.
 fn answers(prefs: &Preferences, action: &Action, chord: &str) -> bool {
     match prefs.keybinds.get(action.id) {
@@ -651,6 +695,33 @@ mod tests {
         // Unmapped, so nothing takes it.
         assert_eq!(resolve(&prefs, "ctrl+h"), None);
         assert_eq!(resolve(&prefs, "shift+q"), None);
+    }
+
+    #[test]
+    fn physical_trim_handles_absent_and_localised_text_but_respects_rebinds() {
+        let mut prefs = Preferences::default();
+        for logical in [None, Some("q"), Some("Й"), Some("ё"), Some("◌й")] {
+            assert_eq!(physical_trim(&prefs, "q", logical), Some("q"));
+        }
+        assert_eq!(physical_trim(&prefs, "w", Some("Ц")), Some("w"));
+        assert_eq!(physical_trim(&prefs, "w", Some(" ")), None);
+        assert_eq!(physical_trim(&prefs, "e", Some("ц")), None);
+        assert_eq!(
+            shortcut_label(&prefs, "delete-left"),
+            format!("{} / {}", display("q"), display("й"))
+        );
+
+        assert_eq!(bind(&mut prefs, "mute", "й"), None);
+        assert_eq!(physical_trim(&prefs, "q", Some("й")), None);
+        assert_eq!(physical_trim(&prefs, "q", Some("q")), Some("q"));
+        assert_eq!(shortcut_label(&prefs, "delete-left"), display("q"));
+        assert_eq!(bind(&mut prefs, "delete-right", "x"), None);
+        assert_eq!(physical_trim(&prefs, "w", Some("ц")), None);
+        assert_eq!(resolve(&prefs, "x"), Some("delete-right"));
+        assert_eq!(shortcut_label(&prefs, "delete-right"), display("x"));
+        assert_eq!(bind(&mut prefs, "freeze", "q"), Some("delete-left"));
+        assert_eq!(physical_trim(&prefs, "q", None), None);
+        assert_eq!(shortcut_label(&prefs, "delete-left"), "");
     }
 
     #[test]

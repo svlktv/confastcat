@@ -168,8 +168,9 @@ pub(crate) fn drive(clip: PathBuf) -> slint::Timer {
     timer
 }
 
-/// Exercise the compiled app's real Slint event route, with synthetic
-/// logical keys. Native Windows hardware keyboard input is a separate check.
+/// Exercise the compiled app's real Slint event route. On Windows also
+/// cover the physical-key adapter with explicit winit key codes. This
+/// still is not an OS keyboard-layout switch or a hardware test.
 fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
     use slint::{ComponentHandle, platform::WindowEvent};
     let press = |key: &str| {
@@ -177,6 +178,16 @@ fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
             .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
         app.window()
             .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+    #[cfg(windows)]
+    let native_trim = |left: bool, logical: Option<&str>, repeat: bool| {
+        use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
+        crate::platform::dispatch_physical_trim(
+            app.window(),
+            PhysicalKey::Code(if left { KeyCode::KeyQ } else { KeyCode::KeyW }),
+            logical,
+            repeat,
+        )
     };
     let (id, original) = {
         let mut state = shell.studio.borrow_mut();
@@ -206,10 +217,15 @@ fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
     if !before.3 {
         fail("Space did not start playback");
     }
+    #[cfg(windows)]
+    if !native_trim(true, None, false) {
+        fail("physical Q without logical text did not reach Slint");
+    }
+    #[cfg(not(windows))]
     press("й");
     let left = read();
     if left.1 <= before.1 || left.2 >= before.2 || !left.3 {
-        fail("Й did not trim the picture while playback continued");
+        fail("Q/Й did not trim the picture while playback continued");
     }
     press(" ");
     let paused = read();
@@ -217,6 +233,10 @@ fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
         fail("Space did not pause");
     }
     editor.invoke_seek((doc_view::secs(left.0) + doc_view::len_secs(left.2) / 2.0) as f32);
+    #[cfg(windows)]
+    if !native_trim(false, Some("ц"), true) {
+        fail("the physical trim adapter did not absorb a held W/Ц");
+    }
     app.window()
         .dispatch_event(WindowEvent::KeyPressRepeated { text: "w".into() });
     app.window()
@@ -230,6 +250,10 @@ fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
         .prefs
         .keybinds
         .insert("delete-right".into(), "x".into());
+    #[cfg(windows)]
+    if native_trim(false, Some("ц"), false) {
+        fail("the physical trim adapter ignored the custom binding");
+    }
     press("ц");
     press("w");
     if read() != paused {
@@ -248,11 +272,20 @@ fn smoke_shortcuts(shell: &Shell, app: &crate::ui::App) {
         .remove("delete-right");
     editor.invoke_seek((doc_view::secs(right.0) + doc_view::len_secs(right.2) / 2.0) as f32);
     app.invoke_app_menu_selected("settings".into());
+    #[cfg(windows)]
+    if native_trim(false, Some("ц"), false) {
+        fail("the physical trim adapter consumed a key inside Settings");
+    }
     press("w");
     if read() != right {
         fail("W edited the timeline while Settings was open");
     }
     app.invoke_settings_closed();
+    #[cfg(windows)]
+    if !native_trim(false, Some("ц"), false) {
+        fail("physical W with Cyrillic text did not reach Slint");
+    }
+    #[cfg(not(windows))]
     press("w");
     if read().2 >= right.2 {
         fail("W did not work directly after Settings closed");

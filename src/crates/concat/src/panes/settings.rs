@@ -1268,10 +1268,7 @@ impl SettingsPane {
                     .map(|action| ShortcutData {
                         id: action.id.into(),
                         label: keymap::name(action.id).into(),
-                        keys: keymap::bound(&studio.prefs, action.id)
-                            .map(keymap::display)
-                            .unwrap_or_default()
-                            .into(),
+                        keys: keymap::shortcut_label(&studio.prefs, action.id).into(),
                         custom: studio.prefs.keybinds.contains_key(action.id),
                     })
                     .collect::<Vec<_>>(),

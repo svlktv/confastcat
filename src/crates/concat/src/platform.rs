@@ -138,6 +138,9 @@ struct DropHandler {
     /// says where it moved, and a press says only that it happened.
     cursor: Option<(f32, f32)>,
     on_pressed_away: Box<dyn Fn()>,
+    /// The modifiers winit has reported for this Windows window.
+    #[cfg(windows)]
+    modifiers: slint::winit_030::winit::keyboard::ModifiersState,
     /// The window came back to the front: the moment a person returns from
     /// moving a file, and the one where a file that went missing can be
     /// noticed. See `Studio::check_missing_media`.
@@ -206,6 +209,8 @@ impl DropHandler {
             fitted: false,
             cursor: None,
             on_pressed_away: Box::new(on_pressed_away),
+            #[cfg(windows)]
+            modifiers: Default::default(),
             on_focused: Box::new(on_focused),
             on_exiting: Box::new(on_exiting),
             edges: cfg!(not(target_os = "macos")),
@@ -297,7 +302,26 @@ impl CustomApplicationHandler for DropHandler {
                 }) {
                     (self.on_pressed_away)();
                 }
+                // Slint's KeyEvent knows only the text produced by the
+                // current layout. Use winit's physical key *before* that
+                // conversion, but keep the normal focused Slint routing.
+                #[cfg(windows)]
+                if self.modifiers.is_empty()
+                    && let Some(window) = slint_window
+                    && dispatch_physical_trim(
+                        window,
+                        event.physical_key,
+                        event.logical_key.to_text().or(event.text.as_deref()),
+                        event.repeat,
+                    )
+                {
+                    return EventResult::PreventDefault;
+                }
             }
+            #[cfg(windows)]
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            #[cfg(windows)]
+            WindowEvent::Focused(false) => self.modifiers = Default::default(),
             WindowEvent::ScaleFactorChanged { .. } => reapply_ui_scale(std::time::Duration::ZERO),
             WindowEvent::DroppedFile(path) => self.pending.push(path.clone()),
             // Back at the front, after Explorer or the file manager: what a
@@ -378,6 +402,50 @@ impl CustomApplicationHandler for DropHandler {
         (self.on_exiting)();
         EventResult::Propagate
     }
+}
+
+/// Windows desktop: normalise only a bare physical Q/W trim press. A
+/// focused text field and shortcut capture must see the real key, not
+/// the US spelling. The synthetic key still bubbles through Slint, so
+/// its keymap, focused child and repeat handling get the usual say.
+#[cfg(windows)]
+pub(crate) fn dispatch_physical_trim(
+    window: &slint::Window,
+    physical: slint::winit_030::winit::keyboard::PhysicalKey,
+    logical: Option<&str>,
+    repeat: bool,
+) -> bool {
+    use slint::platform::WindowEvent;
+    use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
+
+    let key = match physical {
+        PhysicalKey::Code(KeyCode::KeyQ) => "q",
+        PhysicalKey::Code(KeyCode::KeyW) => "w",
+        _ => return false,
+    };
+    let mut mapped = None;
+    crate::host::Shell::with(|shell, app| {
+        // This is the app's own window, never a popup's or another one
+        // sharing the winit event loop. Leave such windows alone.
+        use slint::ComponentHandle as _;
+        if !std::ptr::eq(window, app.window()) || crate::typing(&app) {
+            return;
+        }
+        let state = shell.studio.borrow();
+        if state.on_start || state.sheet_open() || state.settings.capturing.is_some() {
+            return;
+        }
+        mapped = crate::keymap::physical_trim(&state.prefs, key, logical);
+    });
+    let Some(key) = mapped else {
+        return false;
+    };
+    if !repeat {
+        window.dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    }
+    // The usual callback suppresses held trims, too. Keeping their
+    // repeats here prevents the original layout event from trimming twice.
+    true
 }
 
 /// The Wayland drop listener for `window`, when the window is a Wayland
