@@ -1,0 +1,20 @@
+Linux x86_64, Rust 1.95.0, linked FFmpeg 7.1.6
+upstream-v0.2.14 ef21b1520bb72fd49f6db26191f80784f0ab491f
+fork-0.2.14.3 b6c82e0784aaa62d437e423521bcb11c99173f51
+current c26bfe3505ec128f8c1e806d6a29c1aafdaf777d
+
+upstream-v0.2.14 warm=0 imported=70 used=0 light=false proxy=true poster=70 strip=35 peaks=35 transcode=35 total=175
+fork-0.2.14.3 warm=0 imported=70 used=0 light=false proxy=true poster=70 strip=35 peaks=35 transcode=35 total=175
+current warm=0 imported=70 used=0 light=true proxy=true poster=70 strip=0 peaks=0 transcode=0 total=70
+current warm=0 imported=70 used=1 light=true proxy=true poster=70 strip=1 peaks=1 transcode=1 total=73
+current warm=0 imported=70 used=35 light=true proxy=true poster=70 strip=35 peaks=35 transcode=35 total=175
+current warm=0 imported=70 used=0 light=false proxy=true poster=70 strip=35 peaks=35 transcode=35 total=175
+upstream-v0.2.14 warm=0 imported=70 used=0 light=false proxy=false poster=70 strip=35 peaks=35 transcode=0 total=140
+current warm=0 imported=70 used=0 light=true proxy=false poster=70 strip=0 peaks=0 transcode=0 total=70
+
+META upstream-v0.2.14 duration=Some(23/10) cadence=FrameRate(180/23) pictures=18 tenth=23/20
+BENCH upstream-v0.2.14 playback_mismatch=25/69 cold_seek_mismatch=2/5
+META fork-0.2.14.3 duration=Some(23/10) cadence=FrameRate(180/23) pictures=18 tenth=23/20
+BENCH fork-0.2.14.3 playback_mismatch=25/69 cold_seek_mismatch=2/5
+META current duration=Some(23/10) cadence=FrameRate(30) pictures=18 tenth=2
+BENCH current playback_mismatch=0/69 cold_seek_mismatch=0/5
