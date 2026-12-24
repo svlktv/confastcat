@@ -392,7 +392,9 @@ impl Monitor {
 
     /// Stamp a request before handing it to a worker, not when it runs.
     pub fn prefetch_ticket(&self) -> u64 {
-        self.serial.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
+        self.serial
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1
     }
 
     /// Cancel detached plans and release the old playback window.
@@ -477,7 +479,8 @@ impl Monitor {
             let fresh: Vec<_> = far
                 .into_iter()
                 .filter(|request| {
-                    if request.still || near(&request.path)
+                    if request.still
+                        || near(&request.path)
                         || early.iter().any(|(path, _)| path == &request.path)
                     {
                         return false;
@@ -495,7 +498,8 @@ impl Monitor {
                     for request in &fresh {
                         // A seek can overtake a cut queued behind a filmstrip.
                         let needed = pending.lock().is_ok_and(|set| {
-                            set.iter().any(|(path, owner)| *owner == ticket && path == &request.path)
+                            set.iter()
+                                .any(|(path, owner)| *owner == ticket && path == &request.path)
                         });
                         if needed {
                             let _ = pool.frame(request);

@@ -137,7 +137,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src
-          key: ${{ matrix.target }}
+          key: preview-clean-v2-${{ matrix.target }}-${{ hashFiles('scripts/ci/deps.lock') }}
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
 
       - name: Test frame ownership, seeking and decoder policy

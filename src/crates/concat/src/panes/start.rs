@@ -614,11 +614,11 @@ mod tests {
     /// An upgrade must not abandon the project folder already in use.
     #[test]
     fn legacy_project_location_is_preserved() {
-        let directory = std::env::temp_dir().join(format!(
-            "confastcat-project-home-{}", std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("confastcat-project-home-{}", std::process::id()));
         std::fs::create_dir_all(directory.join("Concat")).unwrap();
-        let location = || PathBuf::from(location_on(Some(directory.to_owned()), |_| unreachable!()));
+        let location =
+            || PathBuf::from(location_on(Some(directory.to_owned()), |_| unreachable!()));
         assert_eq!(location(), directory.join("Concat"));
         std::fs::create_dir(directory.join("Confastcat")).unwrap();
         assert_eq!(location(), directory.join("Confastcat"));

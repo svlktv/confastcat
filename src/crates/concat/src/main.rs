@@ -24,7 +24,11 @@ fn main() -> Result<(), slint::PlatformError> {
     // with no standard output - is not a reason to panic.
     if launch == Ok(Launch::Version) {
         use std::io::Write;
-        let _ = writeln!(std::io::stdout(), "Confastcat {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(
+            std::io::stdout(),
+            "Confastcat {}",
+            env!("CARGO_PKG_VERSION")
+        );
         return Ok(());
     }
     // The API's contract, for a client generator or the docs: no log, no
@@ -92,8 +96,12 @@ fn main() -> Result<(), slint::PlatformError> {
         // Without the window's shader trial, which needs its device; a
         // package that hangs here hangs this server, not an editor.
         if let Ok(dirs) = concat_host::AppDirs::locate() {
-            for error in concat_effects::Catalogue::install(&dirs.effects()) {
-                log::warn!("effects: an imported package was not loaded: {error}");
+            let refused = concat_effects::Catalogue::install(
+                &dirs.effects(),
+                &concat_host::packs::effects(&dirs),
+            );
+            for error in refused.all() {
+                log::warn!("effects: a package was not loaded: {error}");
             }
         }
         let served = concat_mcp::run(mode).map_err(|error| {

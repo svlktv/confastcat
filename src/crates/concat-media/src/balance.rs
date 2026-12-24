@@ -17,7 +17,9 @@ struct Times {
 impl Times {
     fn busy_since(self, old: Self) -> Option<u64> {
         // GetSystemTimes includes idle ticks in kernel time.
-        let total = self.kernel.checked_sub(old.kernel)?
+        let total = self
+            .kernel
+            .checked_sub(old.kernel)?
             .checked_add(self.user.checked_sub(old.user)?)?;
         let busy = total.checked_sub(self.idle.checked_sub(old.idle)?)?;
         busy.checked_mul(100)?.checked_div(total)
@@ -46,7 +48,11 @@ fn system_times() -> Option<Times> {
         return None;
     }
     let ticks = |v: FileTime| u64::from(v.high) << 32 | u64::from(v.low);
-    Some(Times { idle: ticks(idle), kernel: ticks(kernel), user: ticks(user) })
+    Some(Times {
+        idle: ticks(idle),
+        kernel: ticks(kernel),
+        user: ticks(user),
+    })
 }
 
 #[cfg(not(windows))]
@@ -66,18 +72,24 @@ struct Load {
 
 impl Load {
     fn sample_cpu(&mut self, now: Instant) {
-        if self.previous.is_some_and(|(at, _)| now.duration_since(at) < Duration::from_millis(300)) {
+        if self
+            .previous
+            .is_some_and(|(at, _)| now.duration_since(at) < Duration::from_millis(300))
+        {
             return;
         }
         let current = system_times();
-        self.cpu = self.previous.take()
+        self.cpu = self
+            .previous
+            .take()
             .filter(|(at, _)| now.duration_since(*at) <= Duration::from_secs(2))
             .and_then(|(_, old)| current?.busy_since(old));
         self.previous = current.map(|v| (now, v));
     }
 
     fn recent(&self, now: Instant) -> bool {
-        self.latest.is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+        self.latest
+            .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
     }
 
     fn record(&mut self, now: Instant, elapsed: Duration) {
@@ -101,11 +113,13 @@ impl Load {
     }
 
     fn redirect(&self, now: Instant, work: Work, light_avc: bool) -> bool {
-        self.recent(now) && self.pressure && self.cpu.is_some_and(|cpu| match work {
-            Work::Proxy => cpu < 65,
-            Work::Preview => light_avc && cpu < 45,
-            _ => false,
-        })
+        self.recent(now)
+            && self.pressure
+            && self.cpu.is_some_and(|cpu| match work {
+                Work::Proxy => cpu < 65,
+                Work::Preview => light_avc && cpu < 45,
+                _ => false,
+            })
     }
 }
 
@@ -135,7 +149,10 @@ pub(super) fn spare(work: Work, light_avc: bool) -> Option<super::Seat> {
         return None;
     }
     let seat = EXTRA.take()?;
-    log::info!("decode: D3D11 transfers delayed, CPU {:?}%, routing {work:?} to software", load.cpu?);
+    log::info!(
+        "decode: D3D11 transfers delayed, CPU {:?}%, routing {work:?} to software",
+        load.cpu?
+    );
     Some(seat)
 }
 
@@ -145,9 +162,17 @@ mod confastcat_balance {
 
     #[test]
     fn idle_counts_inside_kernel_and_bad_samples_are_ignored() {
-        let old = Times { idle: 5, kernel: 10, user: 2 };
+        let old = Times {
+            idle: 5,
+            kernel: 10,
+            user: 2,
+        };
         assert_eq!(old.busy_since(old), None);
-        let new = Times { idle: 65, kernel: 80, user: 32 };
+        let new = Times {
+            idle: 65,
+            kernel: 80,
+            user: 32,
+        };
         assert_eq!(new.busy_since(old), Some(40));
         assert_eq!(old.busy_since(new), None);
     }
@@ -155,7 +180,10 @@ mod confastcat_balance {
     #[test]
     fn redirects_only_under_recent_sustained_pressure_with_cpu_headroom() {
         let now = Instant::now();
-        let mut load = Load { cpu: Some(20), ..Load::default() };
+        let mut load = Load {
+            cpu: Some(20),
+            ..Load::default()
+        };
         for _ in 0..7 {
             load.record(now, Duration::from_millis(7));
         }

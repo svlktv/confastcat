@@ -69,7 +69,9 @@ fn mint() -> u64 {
 // with its frame. A mutable consumer always gets its own Vec.
 enum Pixels {
     Owned(Vec<u8>),
-    External(Box<dyn AsRef<[u8]> + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe>),
+    External(
+        Box<dyn AsRef<[u8]> + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe>,
+    ),
 }
 
 impl std::ops::Deref for Pixels {
@@ -217,7 +219,12 @@ impl Frame {
         width: u32,
         height: u32,
         signal: Option<Signal>,
-        owner: impl AsRef<[u8]> + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe + 'static,
+        owner: impl AsRef<[u8]>
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe
+        + std::panic::UnwindSafe
+        + 'static,
     ) -> Option<Self> {
         let deep = signal.is_some();
         let expected = (width as usize)

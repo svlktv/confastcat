@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="assets/readme-tail/badge-license.svg" height="22" alt="Лицензия: AGPL-3.0 или новее"></a>
 </p>
 
-Видеоредактор для Windows на базе [Concat](https://github.com/jub0t/Concat). Смотри дубль, обрезай его по курсору и подводи следующий к стыку. Оригиналы остаются на диске; Concat и confastcat можно установить рядом.
+Видеоредактор для Windows x64 с аппаратным декодированием H.264 и HEVC на базе [Concat](https://github.com/jub0t/Concat). Смотри дубль, обрезай его по курсору и подводи следующий к стыку. Оригиналы остаются на диске; Concat и confastcat можно установить рядом.
 
 <p>
   <a href="https://github.com/svlktv/confastcat/releases/latest/download/confastcat-setup.exe"><img src="assets/readme-tail/download.svg" height="42" alt="Скачать стабильный установщик для Windows x64"></a>
@@ -19,7 +19,7 @@
   <a href="https://github.com/svlktv/confastcat/actions/workflows/confastcat-preview.yml"><img src="assets/readme-tail/preview.svg" height="42" alt="Открыть тестовые Windows-сборки в GitHub Actions"></a>
 </p>
 
-Основная кнопка скачивает **стабильный релиз**. На этой странице показана ветка `fix/bulk-mov-heic`; её изменения сначала попадают в тестовую сборку.
+Основная кнопка скачивает **стабильный релиз**. Новые изменения проходят [тестовую сборку Windows](https://github.com/svlktv/confastcat/actions/workflows/confastcat-preview.yml) перед попаданием в основную ветку. [Исходники стабильной сборки](https://github.com/svlktv/confastcat/tree/confastcat) остаются доступны отдельно.
 
 ## В цифрах
 

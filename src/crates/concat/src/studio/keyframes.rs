@@ -1214,6 +1214,7 @@ impl Studio {
             present: true,
             batch: targets.len() as i32,
             batch_volume,
+            treatments: ModelRc::new(VecModel::from(self.treatment_states())),
             has_sound: self.clip_has_sound(clip),
             frame_width: self.output_size().0 as i32,
             frame_height: self.output_size().1 as i32,
@@ -2110,6 +2111,10 @@ impl Studio {
         sync(&models.bar, bar);
         app.set_app_menu_token(self.menu_bar_token);
         app.set_open_menu(self.open_menu);
+
+        app.set_account(self.account.data());
+        app.set_signed_in(self.account.signed_in());
+        app.set_account_avatar(self.account.avatar());
     }
 
     /// Asks the workers for anything the launch screen or the bin is
@@ -2211,6 +2216,21 @@ impl Studio {
                 Glyph::Plus,
                 &keymap::label(&self.prefs, "paste"),
                 !self.clipboard.is_empty(),
+            ),
+            rule(),
+            action(
+                "copy-settings",
+                t("studio.copySettings"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "copy-settings"),
+                true,
+            ),
+            action(
+                "paste-settings",
+                t("studio.pasteSettings"),
+                Glyph::None,
+                &keymap::label(&self.prefs, "paste-settings"),
+                self.settings_held.is_some() && !locked,
             ),
             rule(),
             action(
@@ -2773,6 +2793,39 @@ impl Studio {
                     true,
                 ),
             ],
+            // The account button's: who it is, their page, and the way out.
+            3 => {
+                let Some((name, username)) = self.account.names() else {
+                    return Vec::new();
+                };
+                let who = if name.trim().is_empty() {
+                    username
+                } else {
+                    name
+                };
+                vec![
+                    MenuItemData {
+                        label: who.into(),
+                        kind: MenuRow::Label,
+                        ..Default::default()
+                    },
+                    row(
+                        "account-profile",
+                        t("account.hubPage"),
+                        Glyph::Link,
+                        "",
+                        true,
+                    ),
+                    rule(),
+                    row(
+                        "account-sign-out",
+                        t("account.signOut"),
+                        Glyph::None,
+                        "",
+                        true,
+                    ),
+                ]
+            }
             _ => Vec::new(),
         }
     }

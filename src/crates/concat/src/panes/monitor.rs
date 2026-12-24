@@ -487,7 +487,9 @@ impl MonitorPane {
                 frame
             },
             move |studio, _, _, result| {
-                studio.handle(Msg::Monitor(MonitorMsg::Frame(result, spec, lane, revision)));
+                studio.handle(Msg::Monitor(MonitorMsg::Frame(
+                    result, spec, lane, revision,
+                )));
             },
         );
     }

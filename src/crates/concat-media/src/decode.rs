@@ -62,7 +62,11 @@ pub(crate) fn hybrid_enabled() -> bool {
 // machine. Never widen a caller's explicit one-thread limit.
 fn artwork_threads(logical: usize, requested: u16) -> u16 {
     let budget = if logical <= 2 { 1 } else { 2 };
-    if requested == 0 { budget } else { requested.min(budget) }
+    if requested == 0 {
+        budget
+    } else {
+        requested.min(budget)
+    }
 }
 
 pub(crate) fn preview_index(rate: FrameRate, at: Rational) -> i64 {
@@ -73,7 +77,10 @@ fn supported_420(codec: ffmpeg::codec::Id, format: Pixel) -> bool {
     use ffmpeg::codec::Id;
     match codec {
         Id::H264 => matches!(format, Pixel::YUV420P | Pixel::YUVJ420P),
-        Id::HEVC => matches!(format, Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE),
+        Id::HEVC => matches!(
+            format,
+            Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE
+        ),
         _ => false,
     }
 }
@@ -163,7 +170,10 @@ mod confastcat_tests {
 
     #[test]
     fn warm_roll_matches_sequential_decode_through_a_pause_and_eof() {
-        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/vfr-still-screen.mp4"));
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/vfr-still-screen.mp4"
+        ));
         let options = DecodeOptions::default().in_software();
         let mut preview = Decoder::open_for(path, &options, Work::Preview).unwrap();
         let mut reference = Decoder::open(path, &options).unwrap();
@@ -979,8 +989,10 @@ impl Decoder {
             .device_for(codec, format, options.keyframes_only);
         let selected = choose_device(work, options.hardware.device(), normal, codec, format);
         let extra_cpu = if matches!(work, Work::Preview | Work::Proxy)
-            && !options.keyframes_only && selected == Some(HwDevice::D3d11va)
-            && options.hardware == HwPolicy::Preference && supported_420(codec, format)
+            && !options.keyframes_only
+            && selected == Some(HwDevice::D3d11va)
+            && options.hardware == HwPolicy::Preference
+            && supported_420(codec, format)
         {
             let light = codec == ffmpeg::codec::Id::H264
                 && u64::from(coded.0) * u64::from(coded.1) <= 1920 * 1080;
@@ -1505,10 +1517,14 @@ impl Decoder {
     // the scrub cache. Never skip inputs to a stateful filter.
     pub(crate) fn roll_preview(&mut self, rate: FrameRate, target: i64) {
         if self.work == Work::Preview
-            && self.last_pts.is_some() && self.discard_before.is_none()
-            && self.discard_through.is_none() && self.landing.is_none()
-            && !self.options.keyframes_only && self.options.frame_rate.is_none()
-            && self.options.filter_chain.is_none() && self.options.pre_chain.is_none()
+            && self.last_pts.is_some()
+            && self.discard_before.is_none()
+            && self.discard_through.is_none()
+            && self.landing.is_none()
+            && !self.options.keyframes_only
+            && self.options.frame_rate.is_none()
+            && self.options.filter_chain.is_none()
+            && self.options.pre_chain.is_none()
         {
             self.roll = Some((rate, target));
         }
@@ -1643,8 +1659,10 @@ impl Decoder {
                 .filter(|lasts| *lasts > Rational::ZERO);
             if let Some(&OnChip::Accel { device, format, .. }) = self.hardware.as_ref() {
                 if frame.format() == format {
-                    let timing = (self.work == Work::Preview && device == HwDevice::D3d11va
-                        && !self.options.keyframes_only).then(std::time::Instant::now);
+                    let timing = (self.work == Work::Preview
+                        && device == HwDevice::D3d11va
+                        && !self.options.keyframes_only)
+                        .then(std::time::Instant::now);
                     frame = match hardware::download(&frame) {
                         Ok(copy) => {
                             if let Some(started) = timing {
@@ -1753,7 +1771,10 @@ impl Decoder {
         {
             let threads = if self.work == Work::Artwork {
                 1
-            } else if self.work == Work::Proxy || self.options.keyframes_only || self._extra_cpu.is_some() {
+            } else if self.work == Work::Proxy
+                || self.options.keyframes_only
+                || self._extra_cpu.is_some()
+            {
                 2
             } else {
                 4

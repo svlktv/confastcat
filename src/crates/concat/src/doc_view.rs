@@ -900,8 +900,10 @@ pub fn sweep_strays(
 }
 
 pub(super) fn sweep_strays_except(
-    document: &concat_doc::Document<Model>, command: concat_doc::commands::Command,
-    moved: &[ItemId], protected: &[LaneId],
+    document: &concat_doc::Document<Model>,
+    command: concat_doc::commands::Command,
+    moved: &[ItemId],
+    protected: &[LaneId],
 ) -> concat_doc::commands::Command {
     use concat_doc::commands::{self, Command};
     let mut draft = document.begin(command.label(), concat_doc::Origin(0));

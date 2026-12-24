@@ -471,11 +471,17 @@ fn proxy_fits(room: CardRoom, charged: u64, bytes: u64) -> bool {
 
 #[test]
 fn confastcat_proxy_reserves_a_reader_for_playback() {
-    let room = CardRoom { budget: 4800, usage: 400 };
+    let room = CardRoom {
+        budget: 4800,
+        usage: 400,
+    };
     assert!(proxy_fits(room, 525, 525));
     assert!(!proxy_fits(room, 1050, 525));
     assert!(fits(room, 1050, 525));
-    let busy = CardRoom { usage: 3400, ..room };
+    let busy = CardRoom {
+        usage: 3400,
+        ..room
+    };
     assert!(!proxy_fits(busy, 0, 525));
     assert!(fits(busy, 0, 525));
     assert!(!proxy_fits(room, u64::MAX, 525));
