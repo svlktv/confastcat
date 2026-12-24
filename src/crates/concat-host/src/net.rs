@@ -162,7 +162,10 @@ pub fn get(
     prepare: &dyn Fn(ureq::Request) -> ureq::Request,
 ) -> Result<ureq::Response, Box<Failure>> {
     through(url, &|route| {
-        prepare(agent(route, connect, read, trust).get(url)).call()
+        response(
+            prepare(agent(route, connect, read, trust).get(url)).call(),
+            route,
+        )
     })
 }
 
@@ -178,9 +181,30 @@ pub fn post_json(
     body: &str,
 ) -> Result<ureq::Response, Box<Failure>> {
     through(url, &|route| {
-        prepare(agent(route, connect, read, trust).post(url))
-            .set("Content-Type", "application/json")
-            .send_string(body)
+        response(
+            prepare(agent(route, connect, read, trust).post(url))
+                .set("Content-Type", "application/json")
+                .send_string(body),
+            route,
+        )
+    })
+}
+
+type ResponseResult = Result<ureq::Response, Box<Failure>>;
+
+/// Keep the concrete ureq error and response, but classify and box a
+/// failure before returning it from a request closure.
+fn response(
+    result: Result<ureq::Response, ureq::Error>,
+    route: Option<&Route>,
+) -> Result<ureq::Response, Box<Failure>> {
+    result.map_err(|error| {
+        let cause = classify(&error, route.is_some());
+        Box::new(Failure {
+            error,
+            cause,
+            proxy: route.map(|route| route.shown.clone()),
+        })
     })
 }
 
@@ -188,18 +212,8 @@ pub fn post_json(
 /// none or it cannot carry the request.
 fn through(
     url: &str,
-    send: &dyn Fn(Option<&Route>) -> Result<ureq::Response, ureq::Error>,
+    send: &dyn Fn(Option<&Route>) -> ResponseResult,
 ) -> Result<ureq::Response, Box<Failure>> {
-    let send = |route: Option<&Route>| {
-        send(route).map_err(|error| {
-            let cause = classify(&error, route.is_some());
-            Box::new(Failure {
-                error,
-                cause,
-                proxy: route.map(|route| route.shown.clone()),
-            })
-        })
-    };
     let Some(route) = crate::route::for_url(url) else {
         return send(None);
     };

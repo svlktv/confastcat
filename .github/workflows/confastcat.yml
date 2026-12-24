@@ -141,7 +141,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src
-          key: ${{ matrix.target }}
+          key: release-clean-v2-${{ matrix.target }}-${{ hashFiles('scripts/ci/deps.lock') }}
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
 
       - name: Test frame ownership, seeking and decoder policy
@@ -150,7 +150,7 @@ jobs:
         run: |
           cargo test --locked -p concat-core --lib --target ${{ matrix.target }} -- frame::tests
           if ($LASTEXITCODE -ne 0) { throw "core frame tests failed" }
-          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} -- confastcat a_seek_into_a_still_screen_shows_the_picture_held_there the_cache_evicts_least_recently_used_within_budget an_oversized_frame_is_served_but_never_cached a_held_still_is_served_at_any_size_and_replaced_whole jobs_run_in_priority_order
+          cargo test --locked -p concat-media --lib --target ${{ matrix.target }} -- sparse_pts_do_not_change_the_count_or_advance_on_an_invalid_write confastcat a_seek_into_a_still_screen_shows_the_picture_held_there the_cache_evicts_least_recently_used_within_budget an_oversized_frame_is_served_but_never_cached a_held_still_is_served_at_any_size_and_replaced_whole jobs_run_in_priority_order
           if ($LASTEXITCODE -ne 0) { throw "decoder tests failed" }
       - name: Build
         timeout-minutes: 100
@@ -221,6 +221,7 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CONFASTCAT_PREVIEW_TEST_KEYS: "1"
         run: scripts/ci/smoke-windows.ps1 -Bundle "stage\Confastcat-$env:VERSION-windows-${{ matrix.arch }}"
 
       - name: Build confastcat installer
@@ -249,6 +250,7 @@ jobs:
           }
           $check = Start-Process -FilePath "$dest\concat.exe" -ArgumentList '--version' -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "installed app failed to start" }
+          "Source commit: $env:GITHUB_SHA" | Set-Content stage\SOURCE.txt -Encoding ascii
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  confastcat-setup.exe" | Set-Content stage\SHA256SUMS.txt -Encoding ascii
 
@@ -258,11 +260,13 @@ jobs:
           path: |
             stage/confastcat-setup.exe
             stage/SHA256SUMS.txt
+            stage/SOURCE.txt
           if-no-files-found: error
           compression-level: 0
 
   publish:
     needs: app
+    if: github.repository == 'svlktv/confastcat' && github.ref == 'refs/heads/confastcat'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -281,6 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
+          test "$(tr -d '\r\n' < SOURCE.txt)" = "Source commit: $GITHUB_SHA"
           version=$(find releases -maxdepth 1 -name '*.md' -printf '%f\n' | sed 's/\.md$//' | sort -V | tail -1)
           [[ "$version" =~ ^[0-9]+(\.[0-9]+){3}$ ]]
           notes="releases/$version.md"

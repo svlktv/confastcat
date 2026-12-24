@@ -608,7 +608,10 @@ mod tests {
             PathBuf::from(location_on(Some(PathBuf::from("/desk")), home)),
             Path::new("/desk").join("Confastcat")
         );
-        assert_eq!(location_on(None, home), "/home/Desktop/Confastcat");
+        assert_eq!(
+            PathBuf::from(location_on(None, home)),
+            Path::new("/home/Desktop").join("Confastcat")
+        );
     }
 
     /// An upgrade must not abandon the project folder already in use.
